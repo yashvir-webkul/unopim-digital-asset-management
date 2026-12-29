@@ -124,11 +124,15 @@ class DirectoryPermissionService
             ->map(fn ($id) => (int) $id)
             ->all();
 
-        $inheritChildren = (bool) DB::table('dam_role_settings')
+        $settings = DB::table('dam_role_settings')
             ->where('role_id', $admin->role_id)
-            ->value('inherit_children');
+            ->first();
 
-        $ids = $this->expandGrants($explicit, $inheritChildren);
+        $ids = $this->expandGrants(
+            $explicit,
+            (bool) ($settings->inherit_children ?? false),
+            json_decode($settings->excluded_directory_ids ?? '[]', true)
+        );
 
         $apiKeyIds = $this->apiKeyGrantedIds();
 
@@ -227,7 +231,7 @@ class DirectoryPermissionService
             $settings = $repository->getSettings($apiKeyId);
 
             if (! $settings['all_directories']) {
-                $grants = $this->expandGrants($repository->getGrantedIds($apiKeyId), $settings['inherit_children']);
+                $grants = $this->expandGrants($repository->getGrantedIds($apiKeyId), $settings['inherit_children'], $settings['excluded_directory_ids']);
             }
         }
 
@@ -238,14 +242,25 @@ class DirectoryPermissionService
 
     /**
      * @param  array<int, int>  $explicit
+     * @param  array<int, int>  $excluded
      * @return array<int, int>
      */
-    protected function expandGrants(array $explicit, bool $inheritChildren): array
+    protected function expandGrants(array $explicit, bool $inheritChildren, array $excluded): array
     {
         if (! $inheritChildren || empty($explicit)) {
             return $explicit;
         }
 
+        $granted = $this->subtreeIds($explicit);
+
+        return $excluded ? array_values(array_diff($granted, $this->subtreeIds($excluded))) : $granted;
+    }
+
+    /**
+     * Include the current descendants so new folders follow their parent's access rule.
+     */
+    private function subtreeIds(array $explicit): array
+    {
         $descendants = DB::table('dam_directories as ancestor')
             ->join('dam_directories as descendant', function ($join) {
                 $join->whereColumn('descendant._lft', '>=', 'ancestor._lft')

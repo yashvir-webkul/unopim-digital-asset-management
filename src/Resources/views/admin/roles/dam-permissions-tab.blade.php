@@ -6,6 +6,7 @@
         @endif
         class="flex flex-col gap-2 flex-1 max-xl:flex-auto"
         data-inherit-children="{{ $inheritChildren ? '1' : '0' }}"
+        data-excluded-directories="{{ json_encode($excludedDirectoryIds) }}"
         data-explicit-grants="{{ json_encode($grantedIds) }}"
         data-route-directory="{{ $routeDirectory }}"
         data-route-directory-paths="{{ $routeDirectoryPaths }}"
@@ -22,7 +23,7 @@
             type="hidden"
             name="dam_directory_selection"
             id="dam-directory-selection"
-            value="{{ collect($grantedIds)->map(fn ($id) => (int) $id)->sort()->values()->implode(',') }}"
+            value="{{ collect($grantedIds)->map(fn ($id) => (int) $id)->sort()->values()->merge(collect($excludedDirectoryIds)->sort()->map(fn ($id) => '!'.$id))->implode(',') }}"
         />
 
         <div class="p-4 bg-white dark:bg-cherry-900 rounded box-shadow">
@@ -166,10 +167,12 @@
                     var childIndex = {};
 
                     var selected = {};
+                    var excluded = new Set(JSON.parse(root.dataset.excludedDirectories || '[]').map(Number));
 
                     var ancestorExpand = {};
 
-                    var pendingCascade = {};
+                    var changes = {};
+                    var revision = 0;
 
                     function childKey(parentId) {
                         return parentId == null ? 'root' : String(parentId);
@@ -220,7 +223,7 @@
                     }
 
                     function markAncestorsExpanded() {
-                        grantedIds.forEach(function (id) {
+                        grantedIds.concat(Array.from(excluded)).forEach(function (id) {
                             var node = nodes[id];
                             if (! node) return;
                             var p = node.parentId;
@@ -357,10 +360,11 @@
                     }
 
                     function fetchPaths() {
-                        if (grantedIds.length === 0) {
+                        var ids = grantedIds.concat(Array.from(excluded));
+                        if (! ids.length) {
                             return Promise.resolve({ data: [] });
                         }
-                        return postJson(routeDirectoryPaths, { ids: grantedIds });
+                        return postJson(routeDirectoryPaths, { ids: ids });
                     }
 
                     function finalizeMount() {
@@ -455,7 +459,7 @@
 
                             data.forEach(function (raw) {
                                 var cid = parseInt(raw.id, 10);
-                                if (! isNaN(cid) && grantedSet[cid]) selected[cid] = true;
+                                if (! isNaN(cid) && ! changes[cid] && grantedSet[cid]) selected[cid] = true;
                             });
 
                             renderTree();
@@ -493,19 +497,26 @@
                         return out;
                     }
 
-                    function applyInheritCascade() {
-                        if (! isInherit()) return;
-                        var cbs = mount.querySelectorAll('input.dam-perm-cb');
-                        var checkedIds = {};
-                        for (var i = 0; i < cbs.length; i++) {
-                            var id = parseInt(cbs[i].dataset.id, 10);
-                            if (selected[id]) checkedIds[id] = true;
+                    function hasSelectedParent(id) {
+                        var parent = nodes[id]?.parentId;
+                        while (parent != null) {
+                            if (excluded.has(parent)) return false;
+                            if (selected[parent]) return true;
+                            parent = nodes[parent]?.parentId;
                         }
-                        Object.keys(checkedIds).forEach(function (idStr) {
-                            descendantIds(parseInt(idStr, 10)).forEach(function (did) {
-                                var box = mount.querySelector('input.dam-perm-cb[data-id="' + did + '"]');
-                                if (box) box.checked = true;
-                            });
+                        return false;
+                    }
+
+                    function applyInheritCascade() {
+                        mount.querySelectorAll('input.dam-perm-cb').forEach(function (box) {
+                            var id = Number(box.dataset.id);
+                            var parent = nodes[id]?.parentId;
+                            while (parent != null && ! excluded.has(parent)) parent = nodes[parent]?.parentId;
+
+                            // Restore the excluded parent before selecting anything below it.
+                            box.disabled = parent != null;
+                            box.checked = ! box.disabled && ! excluded.has(id) && (!! selected[id] || hasSelectedParent(id));
+                            box.closest('label').classList.toggle('opacity-50', box.disabled);
                         });
                     }
 
@@ -520,6 +531,8 @@
 
                         mount.querySelectorAll('input.dam-perm-cb').forEach(function (checkbox) {
                             var id = parseInt(checkbox.dataset.id, 10);
+                            checkbox.disabled = false;
+                            checkbox.closest('label').classList.remove('opacity-50');
                             checkbox.checked = !! selected[id];
                         });
 
@@ -546,8 +559,13 @@
                         var sig = Object.keys(selected)
                             .map(function (n) { return parseInt(n, 10); })
                             .filter(function (n) { return ! isNaN(n); })
-                            .sort(function (a, b) { return a - b; })
-                            .join(',');
+                            .sort(function (a, b) { return a - b; });
+                        if (isInherit()) {
+                            Array.from(excluded).sort(function (a, b) { return a - b; }).forEach(function (id) {
+                                sig.push('!' + id);
+                            });
+                        }
+                        sig = sig.join(',');
                         if (selectionField.value === sig) return;
                         selectionField.value = sig;
                         selectionField.dispatchEvent(new CustomEvent('unsaved-changes:touch', {
@@ -562,59 +580,61 @@
                         var id = parseInt(t.dataset.id, 10);
                         if (isNaN(id)) return;
 
-                        if (pendingCascade[id]) return;
-
                         var checking = t.checked;
+                        var version = ++revision;
 
-                        if (checking) {
-                            selected[id] = true;
-                        } else {
-                            delete selected[id];
+                        function updateSelection(directoryId) {
+                            changes[directoryId] = version;
+                            excluded.delete(directoryId);
+                            if (checking) {
+                                selected[directoryId] = true;
+                            } else {
+                                delete selected[directoryId];
+                            }
                         }
 
-                        descendantIds(id).forEach(function (did) {
-                            if (checking) { selected[did] = true; } else { delete selected[did]; }
-                            var box = mount.querySelector('input.dam-perm-cb[data-id="' + did + '"]');
-                            if (box) box.checked = checking;
-                        });
+                        updateSelection(id);
+                        descendantIds(id).forEach(updateSelection);
+                        if (! checking && hasSelectedParent(id)) excluded.add(id);
 
+                        renderTree();
                         if (isInherit()) applyInheritCascade();
-
                         signalSelectionChange();
 
-                        var node = nodes[id];
-                        if (checking && node && node.hasChildren && ! node.expanded) {
-                            expandNode(id);
+                        if (! routeDirectoryDescendants || ! nodes[id].hasChildren) return;
+
+                        // Fetch the entire visible subtree once, including branches not yet opened.
+                        var url = routeDirectoryDescendants.replace('__ID__', id) + '?tree=1';
+                        function loadSubtree() {
+                            return getJson(url).then(function (response) {
+                                if (changes[id] !== version) return;
+
+                                response.data.forEach(upsert);
+                                [id].concat(descendantIds(id)).forEach(function (childId) {
+                                    var node = nodes[childId];
+                                    node.childrenLoaded = true;
+                                    node.hasChildren = !! childIndex[childId]?.length;
+
+                                    // A more recent click on a branch takes priority over this response.
+                                    var current = node;
+                                    while (current) {
+                                        if (changes[current.id] > version) return;
+                                        current = nodes[current.parentId];
+                                    }
+
+                                    if (childId !== id) updateSelection(childId);
+                                    if (checking && node.hasChildren) node.expanded = true;
+                                });
+
+                                renderTree();
+                                if (isInherit()) applyInheritCascade();
+                                signalSelectionChange();
+                            }).catch(function () {
+                                if (changes[id] === version) showGrantsWarning(loadSubtree);
+                            });
                         }
 
-                        if (! routeDirectoryDescendants) return;
-
-                        pendingCascade[id] = true;
-                        var rowContent = t.closest && t.closest('.v-tree-item')
-                            ? t.closest('.v-tree-item').querySelector('.flex.items-center')
-                            : null;
-                        var spinner = document.createElement('span');
-                        spinner.className = 'dam-perm-spinner inline-block h-3.5 w-3.5 animate-spin rounded-full ml-2 align-middle flex-shrink-0';
-                        spinner.style.cssText = 'border:2px solid #7c3aed;border-right-color:transparent;';
-                        if (rowContent) rowContent.appendChild(spinner);
-
-                        getJson(routeDirectoryDescendants.replace('__ID__', id)).then(function (r) {
-                            var ids = (r && Array.isArray(r.data)) ? r.data : [];
-                            ids.forEach(function (did) {
-                                did = parseInt(did, 10);
-                                if (isNaN(did)) return;
-                                if (checking) { selected[did] = true; } else { delete selected[did]; }
-                                var box = mount.querySelector('input.dam-perm-cb[data-id="' + did + '"]');
-                                if (box) box.checked = checking;
-                            });
-                            if (isInherit()) applyInheritCascade();
-                            signalSelectionChange();
-                        }).catch(function () {
-
-                        }).then(function () {
-                            spinner.remove();
-                            delete pendingCascade[id];
-                        });
+                        loadSubtree();
                     });
 
                     var inheritToggle = document.getElementById('dam-inherit-children-toggle');
@@ -626,6 +646,7 @@
                             } else {
                                 onInheritOff();
                             }
+                            signalSelectionChange();
                         });
                     }
 
@@ -634,16 +655,27 @@
                         root.dataset.damPermSubmitBound = '1';
                         form.addEventListener('submit', function () {
 
-                            var stale = form.querySelectorAll('input[type="hidden"][name="directories[]"].dam-perm-submit');
-                            for (var i = 0; i < stale.length; i++) stale[i].remove();
+                            form.querySelectorAll('.dam-perm-submit').forEach(function (input) {
+                                input.remove();
+                            });
 
-                            Object.keys(selected).forEach(function (idStr) {
+                            function appendId(name, id) {
                                 var input = document.createElement('input');
                                 input.type = 'hidden';
-                                input.name = 'directories[]';
-                                input.value = idStr;
+                                input.name = name;
+                                input.value = id;
                                 input.className = 'dam-perm-submit';
                                 form.appendChild(input);
+                            }
+
+                            if (isInherit()) {
+                                excluded.forEach(function (id) {
+                                    appendId('excluded_directories[]', id);
+                                });
+                            }
+
+                            Object.keys(selected).forEach(function (id) {
+                                appendId('directories[]', id);
                             });
                         }, true);
                     }

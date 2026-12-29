@@ -94,3 +94,17 @@ it('keeps hidden grants when a restricted integration editor saves the visible s
 
     expect($grants)->toEqualCanonicalizing([$this->child->id, $hidden->id]);
 });
+
+it('stores the excluded branch submitted with a new integration', function (): void {
+    $this->post(route('admin.configuration.integrations.store'), [
+        'name'                         => 'Restricted key',
+        'permission_type'              => 'all',
+        'dam_directory_grants_managed' => 1,
+        'dam_inherit_children'         => 1,
+        'directories'                  => [$this->parent->id],
+        'excluded_directories'         => [$this->child->id],
+    ])->assertRedirect()->assertSessionHasNoErrors();
+
+    $id = Apikey::latest('id')->firstOrFail()->id;
+    expect($this->repository->getSettings($id)['excluded_directory_ids'])->toBe([$this->child->id]);
+});

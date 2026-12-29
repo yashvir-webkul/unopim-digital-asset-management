@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Storage;
 use Webkul\DAM\Helpers\Importers\Asset\Importer;
@@ -49,7 +50,7 @@ function runAssetCsvImport(string $csv, string $conflict = 'skip', ?string $zipP
         'job_instances_id'      => $jobInstance->id,
         'type'                  => 'import',
         'action'                => Import::ACTION_APPEND,
-        'validation_strategy'   => 'skip-erros',
+        'validation_strategy'   => Import::VALIDATION_STRATEGY_SKIP_ERRORS,
         'allowed_errors'        => 1000,
         'field_separator'       => ',',
         'file_path'             => $filePath,
@@ -176,4 +177,33 @@ it('reports a missing file in an uploaded zip bundle and imports the bundled one
         ->and((int) $job->summary['created'])->toBe(1)
         ->and($job->errors_count)->toBe(1)
         ->and($job->errors)->toBe(['Row(s) 2: '.mediaSourceNotFound()]);
+});
+
+it('normalizes Skip Errors on asset import create and edit and rejects invalid strategies', function (): void {
+    $this->loginAsAdmin();
+    $data = [
+        'code'                => 'asset_skip_'.uniqid(),
+        'entity_type'         => Importer::ENTITY_TYPE,
+        'action'              => Import::ACTION_APPEND,
+        'validation_strategy' => 'skip-erros',
+        'field_separator'     => ',',
+        'allowed_errors'      => 5,
+    ];
+
+    $this->postJson(route('admin.settings.data_transfer.imports.store'), [
+        ...$data, 'file' => UploadedFile::fake()->create('assets.csv', 1, 'text/csv'),
+    ])->assertRedirect();
+
+    $job = JobInstances::where('code', $data['code'])->firstOrFail();
+    expect($job->validation_strategy)->toBe(Import::VALIDATION_STRATEGY_SKIP_ERRORS);
+
+    $option = collect(config('import_settings.validation_strategy'))->firstWhere('title', 'admin::app.settings.data-transfer.imports.create.skip-errors');
+    $this->get(route('admin.settings.data_transfer.imports.edit', $job->id))
+        ->assertOk()->assertSee('value="'.$option['id'].'"', false);
+
+    $url = route('admin.settings.data_transfer.imports.update', $job->id);
+    $job->update(['validation_strategy' => 'stop-on-errors']);
+    $this->putJson($url, $data)->assertRedirect();
+    expect($job->refresh()->validation_strategy)->toBe(Import::VALIDATION_STRATEGY_SKIP_ERRORS);
+    $this->putJson($url, [...$data, 'validation_strategy' => 'invalid'])->assertJsonValidationErrors('validation_strategy');
 });

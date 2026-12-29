@@ -83,3 +83,29 @@ test.describe('DAM DataGrid Operations', () => {
     expect(count).toBeGreaterThan(0);
   });
 });
+
+test('switching directories clears the previous mass selection', async ({ adminPage }) => {
+  await navigateTo(adminPage, 'dam');
+
+  const cards = adminPage.locator('label[for^="mass_action_select_record_"]');
+  const directory = adminPage.locator('.tree-container-details > [data-dir-id]').first();
+  await cards.first().waitFor({ state: 'visible' });
+  test.skip(await cards.count() < 2 || ! await directory.isVisible(), 'Needs two assets and a child directory.');
+
+  await cards.nth(0).click();
+  await cards.nth(1).click();
+  const checked = adminPage.locator('input[id^="mass_action_select_record_"]:checked');
+  await expect(checked).toHaveCount(2);
+  const selection = adminPage.getByText(/2 of \d+ selected/i);
+  await expect(selection).toBeVisible();
+
+  await Promise.all([
+    adminPage.waitForResponse(response => new URL(response.url()).pathname === '/admin/dam/assets'),
+    directory.click(),
+  ]);
+
+  await expect(adminPage.getByText(/\d+ Results/i).first()).toBeVisible();
+  await expect(selection).toHaveCount(0);
+  await expect(checked).toHaveCount(0);
+  await expect(adminPage.getByRole('button', { name: 'Select Action' })).toBeHidden();
+});

@@ -147,3 +147,13 @@ it('refuses to delete a directory containing an inaccessible sub-directory', fun
     expect($response->json('data.assets'))->toBe([]);
     Bus::assertDispatched(DeleteDirectoryJob::class);
 });
+
+it('denies an excluded branch of an inherited API key grant including future children', function (): void {
+    app(DirectoryApiKeyPermissionRepository::class)->sync($this->apiKey->id, false, true, [$this->parent->id], [$this->granted->id]);
+    $new = Directory::create(['name' => 'New Podcasts', 'parent_id' => $this->child->id]);
+
+    $this->getJson(route('admin.api.dam.assets.show', $this->deniedAsset->id))->assertOk();
+    $this->getJson(route('admin.api.dam.assets.show', $this->grantedAsset->id))->assertForbidden();
+    $this->getJson(route('admin.api.dam.assets.show', $this->childAsset->id))->assertForbidden();
+    $this->getJson(route('admin.api.dam.directory.get', $new->id))->assertForbidden();
+});

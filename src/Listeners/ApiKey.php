@@ -32,7 +32,12 @@ class ApiKey
 
         $directoryIds = array_map('intval', array_filter((array) request('directories', []), 'is_numeric'));
 
+        $excluded = array_map('intval', request()->array('excluded_directories'));
+
         if (! $this->permissionService->bypass()) {
+            $settings = $this->permissionRepository->getSettings($apiKeyId);
+            $excluded = array_merge($excluded, array_diff($settings['excluded_directory_ids'], $this->permissionService->viewableIds()));
+
             $hiddenIds = array_diff($this->permissionRepository->getGrantedIds($apiKeyId), $this->permissionService->viewableIds());
 
             $directoryIds = array_merge($directoryIds, $hiddenIds);
@@ -43,6 +48,7 @@ class ApiKey
             request()->boolean('dam_all_directories'),
             request()->boolean('dam_inherit_children'),
             array_values($directoryIds),
+            $excluded,
         );
 
         $this->permissionService->flush();

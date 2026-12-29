@@ -17,6 +17,7 @@ use Webkul\DAM\Repositories\DirectoryRolePermissionRepository;
 use Webkul\DAM\Services\AssetWebhookDispatcher;
 use Webkul\DAM\Services\DirectoryPermissionService;
 use Webkul\DAM\Support\PimIntegration;
+use Webkul\DataTransfer\Helpers\Import;
 use Webkul\Theme\ViewRenderEventManager;
 
 class EventServiceProvider extends ServiceProvider
@@ -106,6 +107,26 @@ class EventServiceProvider extends ServiceProvider
         });
 
         $this->registerDashboardCacheInvalidation();
+
+        // The core dropdown still uses the legacy spelling. Keep it out of stored jobs.
+        view()->composer('admin::settings.data-transfer.imports.edit', static function ($view): void {
+            $import = $view->getData()['import'];
+
+            if ($import->entity_type === AssetImporter::ENTITY_TYPE
+                && $import->validation_strategy === Import::VALIDATION_STRATEGY_SKIP_ERRORS
+                && in_array('skip-erros', array_column(config('import_settings.validation_strategy', []), 'id'), true)
+            ) {
+                $display = clone $import;
+                $display->validation_strategy = 'skip-erros';
+                $view->with('import', $display);
+            }
+        });
+
+        Event::listen(['data_transfer.imports.create.before', 'data_transfer.imports.update.before'], static function (): void {
+            if (request('entity_type') === AssetImporter::ENTITY_TYPE && request('validation_strategy') === 'skip-erros') {
+                request()->merge(['validation_strategy' => Import::VALIDATION_STRATEGY_SKIP_ERRORS]);
+            }
+        });
 
         Event::listen('data_transfer.imports.batch.import.before', static function ($batch): void {
             if (($batch->jobTrack?->jobInstance?->entity_type ?? null) === AssetImporter::ENTITY_TYPE) {
@@ -252,13 +273,18 @@ class EventServiceProvider extends ServiceProvider
                     ->all();
             }
 
+            $excluded = $inheritChildren && ! $allDirectories
+                ? Directory::whereIn('id', request()->array('excluded_directories'))->pluck('id')->all()
+                : [];
+
             DB::table('dam_role_settings')->updateOrInsert(
                 ['role_id' => (int) $role->id],
                 [
-                    'all_directories'  => $allDirectories,
-                    'inherit_children' => $inheritChildren,
-                    'created_at'       => now(),
-                    'updated_at'       => now(),
+                    'all_directories'        => $allDirectories,
+                    'inherit_children'       => $inheritChildren,
+                    'excluded_directory_ids' => json_encode($excluded),
+                    'created_at'             => now(),
+                    'updated_at'             => now(),
                 ]
             );
 

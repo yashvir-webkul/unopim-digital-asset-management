@@ -255,6 +255,7 @@ class DAMServiceProvider extends ServiceProvider
 
             $allDirectories = (bool) ($settings?->all_directories ?? false);
 
+            $excluded = json_decode($settings->excluded_directory_ids ?? '[]', true);
             $damEnabled = true;
 
             if ($isApiKey) {
@@ -264,6 +265,7 @@ class DAMServiceProvider extends ServiceProvider
                 $grantedIds = $apiKeyRepository->getGrantedIds((int) $roleId);
                 $allDirectories = $apiKeySettings['all_directories'];
                 $inheritChildren = $apiKeySettings['inherit_children'];
+                $excluded = $apiKeySettings['excluded_directory_ids'];
 
                 $damEnabled = bouncer()->hasPermission('dam.directory');
             }
@@ -272,6 +274,7 @@ class DAMServiceProvider extends ServiceProvider
                 'role'                       => $role,
                 'isApiKey'                   => $isApiKey,
                 'grantedIds'                 => $grantedIds,
+                'excludedDirectoryIds'       => $excluded,
                 'allDirectories'             => $allDirectories,
                 'inheritChildren'            => $inheritChildren,
                 'damEnabled'                 => $damEnabled,

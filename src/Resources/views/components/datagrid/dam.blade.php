@@ -170,6 +170,10 @@
 
             mounted() {
                 this._onResetAllFilters = () => {
+                    this.applied.massActions.indices = [];
+                    this.applied.massActions.meta.mode = 'none';
+                    this.applied.massActions.meta.action = null;
+                    this.applied.massActions.value = null;
                     this.applied.filters.columns = [{
                         index: 'all',
                         value: []
@@ -283,11 +287,12 @@
 
                     const requestKey = JSON.stringify({ ...params, ...extraParams });
 
-                    if (this._inFlightKey === requestKey) {
+                    if (this._inFlight?.key === requestKey) {
                         return;
                     }
 
-                    this._inFlightKey = requestKey;
+                    const request = { key: requestKey };
+                    this._inFlight = request;
 
                     this.isLoading = true;
 
@@ -301,6 +306,7 @@
                             }
                         })
                         .then((response) => {
+                            if (this._inFlight !== request) return;
 
                             const {
                                 id,
@@ -350,7 +356,7 @@
                             }
                         })
                         .finally(() => {
-                            this._inFlightKey = null;
+                            if (this._inFlight === request) this._inFlight = null;
                         });
                 },
 

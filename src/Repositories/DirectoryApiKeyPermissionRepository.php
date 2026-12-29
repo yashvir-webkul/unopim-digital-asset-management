@@ -13,15 +13,16 @@ class DirectoryApiKeyPermissionRepository
     /**
      * A key without saved settings is not limited to any directory.
      *
-     * @return array{all_directories: bool, inherit_children: bool}
+     * @return array{all_directories: bool, inherit_children: bool, excluded_directory_ids: list<int>}
      */
     public function getSettings(int $apiKeyId): array
     {
         $settings = DB::table($this->settingsTable)->where('api_key_id', $apiKeyId)->first();
 
         return [
-            'all_directories'  => (bool) ($settings->all_directories ?? true),
-            'inherit_children' => (bool) ($settings->inherit_children ?? false),
+            'all_directories'        => (bool) ($settings->all_directories ?? true),
+            'inherit_children'       => (bool) ($settings->inherit_children ?? false),
+            'excluded_directory_ids' => json_decode($settings->excluded_directory_ids ?? '[]', true),
         ];
     }
 
@@ -51,21 +52,25 @@ class DirectoryApiKeyPermissionRepository
      * Replaces the directory access of a key; an empty list without "all directories" grants nothing.
      *
      * @param  array<int, int>  $directoryIds
+     * @param  array<int, int>  $excluded
      */
-    public function sync(int $apiKeyId, bool $allDirectories, bool $inheritChildren, array $directoryIds): void
+    public function sync(int $apiKeyId, bool $allDirectories, bool $inheritChildren, array $directoryIds, array $excluded = []): void
     {
         $directoryIds = $this->existingIds($directoryIds, $inheritChildren);
 
-        DB::transaction(function () use ($apiKeyId, $allDirectories, $inheritChildren, $directoryIds) {
+        $excluded = $inheritChildren && ! $allDirectories ? $this->existingIds($excluded, true) : [];
+
+        DB::transaction(function () use ($apiKeyId, $allDirectories, $inheritChildren, $directoryIds, $excluded) {
             $now = now();
 
             DB::table($this->settingsTable)->upsert([[
-                'api_key_id'       => $apiKeyId,
-                'all_directories'  => $allDirectories,
-                'inherit_children' => $inheritChildren,
-                'created_at'       => $now,
-                'updated_at'       => $now,
-            ]], ['api_key_id'], ['all_directories', 'inherit_children', 'updated_at']);
+                'api_key_id'             => $apiKeyId,
+                'all_directories'        => $allDirectories,
+                'inherit_children'       => $inheritChildren,
+                'excluded_directory_ids' => json_encode($excluded),
+                'created_at'             => $now,
+                'updated_at'             => $now,
+            ]], ['api_key_id'], ['all_directories', 'inherit_children', 'excluded_directory_ids', 'updated_at']);
 
             DB::table($this->table)->where('api_key_id', $apiKeyId)->delete();
 

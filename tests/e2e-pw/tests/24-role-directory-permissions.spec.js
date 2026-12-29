@@ -290,15 +290,19 @@ for (const [form, url] of [
       { id: 11, name: 'Audio', has_children: true },
       { id: 21, name: 'Documents', has_children: true },
     ]));
-    await adminPage.route('**/admin/dam/directory/children-directory/11', respond([
+    await adminPage.route('**/admin/dam/directory/11/descendants?tree=1', respond([
       { id: 12, parent_id: 11, name: 'Podcasts' },
       { id: 13, parent_id: 11, name: 'Sound Logos' },
+      { id: 14, parent_id: 12, name: 'New Podcasts' },
+      { id: 15, parent_id: 14, name: 'Episodes' },
     ]));
     await adminPage.route('**/admin/dam/directory/children-directory/21', respond([
       { id: 22, parent_id: 21, name: 'Contracts' },
     ]));
-    await adminPage.route('**/admin/dam/directory/11/descendants', respond([12, 13]));
-    await adminPage.route('**/admin/dam/directory/22/descendants', respond([]));
+    await adminPage.route('**/admin/dam/directory/12/descendants?tree=1', respond([
+      { id: 14, parent_id: 12, name: 'New Podcasts' },
+      { id: 15, parent_id: 14, name: 'Episodes' },
+    ]));
 
     await adminPage.goto(url);
     const all = adminPage.locator('#dam-all-directories-toggle');
@@ -306,19 +310,34 @@ for (const [form, url] of [
 
     const tree = adminPage.locator('#dam-perm-tree-root');
     await tree.getByText('Audio', { exact: true }).click();
-    await expect(tree.getByText('Podcasts')).toBeVisible();
-    for (const id of [12, 13]) {
+    await expect(tree.getByText('Episodes')).toBeVisible();
+    for (const id of [12, 13, 14, 15]) {
       await expect(tree.locator(`input[data-id="${id}"]`)).toBeChecked();
     }
 
     const inherit = adminPage.locator('#dam-inherit-children-label');
     await inherit.click();
+    await tree.getByText('Podcasts', { exact: true }).click();
+    for (const id of [12, 14, 15]) {
+      await expect(tree.locator(`input[data-id="${id}"]`)).not.toBeChecked();
+    }
+    await expect(tree.locator('input[data-id="13"]')).toBeChecked();
+    const excluded = await tree.evaluate(el => {
+      const form = el.closest('form');
+      form.addEventListener('submit', e => { e.preventDefault(); e.stopImmediatePropagation(); }, { capture: true, once: true });
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      return new FormData(form).getAll('excluded_directories[]');
+    });
+    expect(excluded).toEqual(['12']);
+    await expect(adminPage.locator('#dam-directory-selection')).toHaveValue('11,13,!12');
+    await expect(tree.locator('input[data-id="15"]')).toBeDisabled();
+
     await tree.locator('[data-dam-chevron="21"]').click();
     await tree.getByText('Contracts', { exact: true }).click();
     await inherit.click();
 
     await expect(tree.locator('input[data-id="21"]')).not.toBeChecked();
     await expect(tree.locator('input[data-id="22"]')).toBeChecked();
-    await expect(adminPage.locator('#dam-directory-selection')).toHaveValue('11,12,13,22');
+    await expect(adminPage.locator('#dam-directory-selection')).toHaveValue('11,13,22');
   });
 }

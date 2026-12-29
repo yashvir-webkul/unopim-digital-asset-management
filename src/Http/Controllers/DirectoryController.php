@@ -475,6 +475,19 @@ class DirectoryController
             return new JsonResponse(['data' => []]);
         }
 
+        if (request()->boolean('tree')) {
+            $query = Directory::query()
+                ->where('_lft', '>', $node->_lft)
+                ->where('_rgt', '<', $node->_rgt)
+                ->orderBy('name');
+
+            if (! $this->permissionService->bypass()) {
+                $query->whereIn('id', $this->permissionService->viewableIds());
+            }
+
+            return new JsonResponse(['data' => $query->get(['id', 'name', 'parent_id'])->toArray()]);
+        }
+
         $ids = $this->directoryRepository->getDescendantIds($id);
 
         $ids = array_values(array_filter($ids, fn ($did) => $this->permissionService->canView($did)));

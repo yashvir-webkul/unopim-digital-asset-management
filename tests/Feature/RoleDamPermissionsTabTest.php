@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Webkul\DAM\Models\Directory;
+use Webkul\DAM\Services\DirectoryPermissionService;
 use Webkul\User\Models\Role;
 
 beforeEach(function () {
@@ -253,4 +254,34 @@ it('strips inherit-expanded descendants when no prior grants exist', function ()
         ->all();
 
     expect($stored)->toBe([$root->id]);
+});
+
+it('persists an inherited role exclusion and expands only visible branches', function (): void {
+    $admin = $this->loginWithPermissions('custom', ['dam.directory.index']);
+    $parent = Directory::factory()->create(['parent_id' => null]);
+    $audio = Directory::factory()->create(['parent_id' => $parent->id]);
+    $brand = Directory::factory()->create(['parent_id' => $parent->id]);
+    $logos = Directory::factory()->create(['parent_id' => $brand->id]);
+
+    dispatchRoleUpdateWith([
+        'dam_directory_grants_managed' => 1,
+        'dam_inherit_children'         => 1,
+        'directories'                  => [$parent->id, $brand->id],
+        'excluded_directories'         => [$audio->id],
+    ], $admin->role);
+
+    $child = Directory::factory()->create(['parent_id' => $audio->id]);
+    $permissions = app(DirectoryPermissionService::class);
+    expect($permissions->canAccess($parent->id))->toBeTrue()
+        ->and($permissions->canAccess($brand->id))->toBeTrue()
+        ->and($permissions->canAccess($audio->id))->toBeFalse()
+        ->and($permissions->canAccess($child->id))->toBeFalse();
+
+    $this->getJson(route('admin.dam.directory.descendants', [$parent->id, 'tree' => 1]))
+        ->assertOk()->assertJsonFragment(['parent_id' => $brand->id, 'id' => $logos->id])
+        ->assertJsonMissing(['id' => $audio->id]);
+
+    $this->loginAsAdmin();
+    $this->get(route('admin.settings.roles.edit', $admin->role_id))->assertOk()
+        ->assertSee('data-excluded-directories="['.$audio->id.']"', false);
 });
