@@ -704,6 +704,25 @@ it('should fall back to the defaults when an env limit is not a positive whole n
         ->and($limits->maxMegapixels())->toBe(ImageEditLimits::DEFAULT_MEGAPIXELS);
 })->with([0, -1, 'abc', '', '1.5', null]);
 
+it('rejects malformed image limits loaded from the configuration file', function (string $value): void {
+    $server = $_SERVER;
+
+    try {
+        $_SERVER['DAM_IMAGE_EDIT_MAX_DIMENSION'] = $value;
+        $_SERVER['DAM_IMAGE_EDIT_MAX_MEGAPIXELS'] = $value;
+
+        $dam = require __DIR__.'/../../src/Config/dam.php';
+        config(['dam.image_edit' => $dam['image_edit']]);
+    } finally {
+        $_SERVER = $server;
+    }
+
+    $limits = app(ImageEditLimits::class);
+
+    expect($limits->maxDimension())->toBe(ImageEditLimits::DEFAULT_DIMENSION)
+        ->and($limits->maxMegapixels())->toBe(ImageEditLimits::DEFAULT_MEGAPIXELS);
+})->with(['300oops', '900.5', 'true']);
+
 it('should raise an env limit below the minimum to the minimum', function () {
     setResizeLimits(50, 1);
 

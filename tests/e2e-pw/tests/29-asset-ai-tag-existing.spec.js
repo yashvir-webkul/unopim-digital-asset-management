@@ -51,13 +51,17 @@ test.describe('DAM AI tagging for existing assets', () => {
 
     await adminPage.route(/\/admin\/dam\/assets\/show\/\d+/, async (route) => {
       const response = await route.fetch();
+      if (!requests.length) {
+        return route.fulfill({ response });
+      }
+
       const json = await response.json();
 
       if (tagged) {
         json.tags = [...(json.tags ?? []), { id: 2147480001, name: aiTag }];
       }
 
-      json.aiTaggingPending = true;
+      json.aiTaggingPending = !tagged;
       tagged = true;
 
       await route.fulfill({ response, json });

@@ -113,7 +113,7 @@ class Exporter extends AbstractExporter
             $paths[] = $this->directoryPath($id, (string) ($directory['name'] ?? ''));
         }
 
-        return implode(', ', array_filter($paths, 'strlen'));
+        return implode(', ', array_filter($paths, strlen(...)));
     }
 
     protected function directoryPath(int $directoryId, string $fallback): string
@@ -131,7 +131,7 @@ class Exporter extends AbstractExporter
 
     protected function propertiesFor(array $rowData): string
     {
-        $properties = array_map(fn (array $property) => [
+        $properties = array_map(fn (array $property): array => [
             'name'          => $property['name'] ?? null,
             'type'          => $property['type'] ?? null,
             'language'      => $property['language'] ?? null,
@@ -229,6 +229,6 @@ class Exporter extends AbstractExporter
 
     protected function usesLabels(): bool
     {
-        return ($this->getFilters()['use_labels'] ?? '0') !== '0';
+        return filter_var($this->getFilters()['use_labels'] ?? false, FILTER_VALIDATE_BOOLEAN);
     }
 }

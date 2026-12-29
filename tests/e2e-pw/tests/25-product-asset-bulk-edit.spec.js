@@ -54,7 +54,13 @@ test.describe('Product asset bulk edit', () => {
 
     const option = adminPage.getByRole('option', { name: new RegExp(escapeRegExp(assetAttribute.name), 'i') }).first();
     await option.waitFor({ state: 'visible', timeout: 15000 });
-    await option.click();
+    if (await option.locator('.multiselect__option--selected').count()) {
+      await attributeSelect.locator('input.multiselect__input').press('Escape');
+    } else {
+      await option.click();
+    }
+
+    await expect(attributeSelect.locator('.multiselect__tag').getByText(assetAttribute.name, { exact: true })).toBeVisible();
 
     await adminPage.getByRole('button', { name: 'Proceed' }).click();
 
@@ -81,11 +87,11 @@ test.describe('Product asset bulk edit', () => {
       await previewButton.hover();
       await previewButton.click();
 
-      const viewer = adminPage.locator('.z-\\[10010\\]').first();
-      await expect(viewer).toBeVisible({ timeout: 15000 });
+      const closePreview = adminPage.getByRole('button', { name: 'Close preview', exact: true });
+      await expect(closePreview).toBeVisible({ timeout: 15000 });
 
       await adminPage.keyboard.press('Escape');
-      await expect(viewer).toBeHidden({ timeout: 15000 });
+      await expect(closePreview).toBeHidden({ timeout: 15000 });
       await expect(adminPage.getByText('Assign Assets').first()).toBeVisible();
     }
   });

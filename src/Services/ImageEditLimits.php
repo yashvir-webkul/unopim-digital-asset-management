@@ -27,7 +27,7 @@ class ImageEditLimits
     /**
      * Rough peak bytes per pixel the driver holds for a decoded truecolor image.
      */
-    private const BYTES_PER_PIXEL = 5;
+    private const int BYTES_PER_PIXEL = 5;
 
     private const MEMORY_HEADROOM_BYTES = 32 * 1024 * 1024;
 
@@ -115,6 +115,10 @@ class ImageEditLimits
      */
     private function resolve(mixed $value, int $default, int $min, int $ceiling): int
     {
+        if (! is_int($value) && ! is_string($value)) {
+            return $default;
+        }
+
         $number = filter_var($value, FILTER_VALIDATE_INT);
 
         $limit = is_int($number) && $number > 0 ? $number : $default;
@@ -124,7 +128,7 @@ class ImageEditLimits
 
     private function memoryLimitBytes(): ?int
     {
-        $raw = trim((string) ini_get('memory_limit'));
+        $raw = trim(ini_get('memory_limit'));
 
         if ($raw === '' || $raw === '-1') {
             return null;

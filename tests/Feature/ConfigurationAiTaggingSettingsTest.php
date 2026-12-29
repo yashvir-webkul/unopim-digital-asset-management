@@ -131,6 +131,24 @@ it('renders the AI tagging model field on the configuration page', function () {
         ->assertSee(route('admin.dam.configuration.ai-tagging.models'), false);
 });
 
+it('lets a custom settings editor load vision platforms and the selected platform models', function (): void {
+    $this->loginWithPermissions('custom', [
+        'dam.configuration.index',
+        'dam.configuration.update',
+        'dam.configuration.ai_tagging_platforms',
+    ]);
+
+    $platform = makeTaggingPlatform('gpt-4o', default: false);
+
+    $this->getJson(route('admin.dam.configuration.ai-tagging.platforms'))
+        ->assertOk()
+        ->assertJsonFragment(['id' => (string) $platform->id]);
+
+    $this->getJson(route('admin.dam.configuration.ai-tagging.models', ['platform_id' => $platform->id]))
+        ->assertOk()
+        ->assertJsonPath('options.0.id', 'gpt-4o');
+});
+
 it('serves the selected platform models that can tag an image', function () {
     $this->loginAsAdmin();
 

@@ -18,49 +18,35 @@ class ProductValuesNormalizer extends ProductAttributeValuesNormalizer
 
     public function normalizeAttributes(array $attributeValues, array $options = []): array
     {
-        $values = [];
+        $attributes = $this->attributeService->findByCodes(array_keys($attributeValues)) ?? [];
+        $idsByCode = [];
+        $assetIds = [];
 
-        if (empty($options['locale'])) {
-            $options['locale'] = core()->getRequestedLocaleCode();
-        }
-
-        foreach ($attributeValues as $attributeCode => $value) {
-            $attribute = $this->attributeService->findAttributeByCode($attributeCode);
-
-            if (! $attribute) {
+        foreach ($attributes as $code => $attribute) {
+            if ($attribute->type !== 'asset') {
                 continue;
             }
 
-            if ($attribute->type == 'price' && 'true' == ($options['forExport'] ?? '')) {
-                $value = ! is_array($value) ? [] : $value;
-
-                foreach ($value as $currency => $price) {
-                    $values["{$attributeCode} ({$currency})"] = $price;
-                }
-
-                continue;
-            }
-
-            if ($attribute->type === 'asset') {
-                $ids = AssetIds::parse($value);
-
-                $assetsById = $ids === []
-                    ? collect()
-                    : $this->assetRepository
-                        ->findWhereIn('id', $ids)
-                        ->keyBy(fn ($asset) => (string) $asset->id);
-
-                $paths = collect($ids)
-                    ->map(fn ($id) => $assetsById->get((string) $id)?->path)
-                    ->filter()
-                    ->values();
-
-                $value = $paths->implode(', ');
-            }
-
-            $values[$attributeCode] = $value;
+            $idsByCode[$code] = AssetIds::parse($attributeValues[$code]);
+            $assetIds += array_flip($idsByCode[$code]);
         }
 
-        return $values;
+        $paths = [];
+
+        foreach (array_chunk(array_keys($assetIds), 1000) as $ids) {
+            $paths += $this->assetRepository->getModel()->newQuery()
+                ->whereIn('id', $ids)
+                ->pluck('path', 'id')
+                ->all();
+        }
+
+        foreach ($idsByCode as $code => $ids) {
+            $attributeValues[$code] = collect($ids)
+                ->map(fn (int $id): ?string => $paths[$id] ?? null)
+                ->filter()
+                ->implode(', ');
+        }
+
+        return parent::normalizeAttributes($attributeValues, $options);
     }
 }

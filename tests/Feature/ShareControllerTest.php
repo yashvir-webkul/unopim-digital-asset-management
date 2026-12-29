@@ -127,3 +127,20 @@ it('lists active shares for a target', function () {
     $response->assertOk()->assertJsonPath('success', true);
     expect($response->json('shares'))->toHaveCount(1);
 });
+
+it('validates expiry before updating a shared link', function (): void {
+    $share = Share::factory()->forAsset(Asset::factory()->create()->id)->create();
+    $url = route('admin.dam.shared-links.update', $share->id);
+
+    $this->patchJson($url, ['expiry_days' => 366])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('expiry_days');
+
+    $this->patchJson($url, ['name' => 'Campaign', 'no_expiry' => true])->assertOk();
+
+    $this->assertDatabaseHas('dam_shares', [
+        'id'         => $share->id,
+        'name'       => 'Campaign',
+        'expires_at' => null,
+    ]);
+});

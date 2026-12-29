@@ -83,12 +83,19 @@ it('writes column codes and the stored file type by default', function () {
         ->and($lines[1])->toContain('assets/Root/logo.png')->toContain(',image,');
 });
 
-it('writes readable column names and file types with Use Labels', function () {
-    [, $lines] = runAssetExport(['use_labels' => '1']);
+it('exports column codes and the stored file type when Use Labels is zero', function (int|string $value): void {
+    [, $lines] = runAssetExport(['use_labels' => $value]);
+
+    expect($lines[0])->toContain(',file_name,')
+        ->and($lines[1])->toContain(',image,');
+})->with(['numeric zero' => 0, 'string zero' => '0']);
+
+it('writes readable column names and file types with Use Labels', function (int|string $value): void {
+    [, $lines] = runAssetExport(['use_labels' => $value]);
 
     expect($lines[0])->toBe('Path,Directory,"File Name",Tags,Properties,"File Type","File Size","MIME Type",Extension')
         ->and($lines[1])->toContain(',Image,');
-});
+})->with(['numeric one' => 1, 'string one' => '1']);
 
 it('leaves the header row out when Header Row is off', function () {
     [, $lines] = runAssetExport(['header_row' => '0']);

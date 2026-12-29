@@ -6,6 +6,7 @@ use Illuminate\Http\JsonResponse;
 use Webkul\Admin\Http\Controllers\Controller;
 use Webkul\DAM\DataGrids\Share\ShareDataGrid;
 use Webkul\DAM\Http\Requests\StoreShareRequest;
+use Webkul\DAM\Http\Requests\UpdateShareRequest;
 use Webkul\DAM\Models\Asset;
 use Webkul\DAM\Models\Directory;
 use Webkul\DAM\Models\Share;
@@ -22,7 +23,7 @@ class ShareController extends Controller
     public function index()
     {
         if (request()->ajax()) {
-            return app(ShareDataGrid::class)->toJson();
+            return resolve(ShareDataGrid::class)->toJson();
         }
 
         return view('dam::share.admin.index');
@@ -81,7 +82,7 @@ class ShareController extends Controller
         ]);
     }
 
-    public function update(int $id): JsonResponse
+    public function update(UpdateShareRequest $request, int $id): JsonResponse
     {
         $share = $this->shareRepository->find($id);
 
@@ -96,17 +97,13 @@ class ShareController extends Controller
             return $this->unauthorized();
         }
 
-        $data = request()->validate([
-            'name'        => 'nullable|string|max:255',
-            'no_expiry'   => 'sometimes|boolean',
-            'expiry_days' => 'sometimes|nullable|integer|min:1|max:365',
-        ]);
+        $data = $request->validated();
 
         $payload = [
             'name' => $data['name'] ?? null,
         ];
 
-        if (request()->boolean('no_expiry')) {
+        if ($request->boolean('no_expiry')) {
             $payload['expires_at'] = null;
         } elseif (isset($data['expiry_days'])) {
             $payload['expires_at'] = now()->addDays((int) $data['expiry_days']);
@@ -203,6 +200,12 @@ class ShareController extends Controller
             return response()->json(['success' => false], 422);
         }
 
+        $permission = $type === Share::TYPE_ASSET ? 'dam.asset.share' : 'dam.directory.share';
+
+        if (! bouncer()->hasPermission($permission)) {
+            return $this->unauthorized();
+        }
+
         if ($type === Share::TYPE_ASSET) {
             $asset = Asset::find($targetId);
             if (! $asset || ! $this->canActOnAsset($asset)) {
@@ -217,10 +220,10 @@ class ShareController extends Controller
         $shares = Share::query()
             ->where('share_type', $type)
             ->where('target_id', $targetId)
-            ->orderByDesc('created_at')
+            ->latest()
             ->limit(1)
             ->get()
-            ->map(fn (Share $s) => $this->presentShare($s));
+            ->map(fn (Share $s): array => $this->presentShare($s));
 
         return response()->json([
             'success' => true,

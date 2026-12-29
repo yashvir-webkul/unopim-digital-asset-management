@@ -124,7 +124,7 @@ test.describe('DAM Asset Card — Explorer view', () => {
 
     await adminPage.locator('.image-card').first().waitFor({ state: 'visible', timeout: 20000 });
 
-    const card = adminPage.locator('.image-card').first();
+    const card = adminPage.locator('.image-card').first().locator('..');
     await expect(card).toHaveAttribute('draggable', 'true');
   });
 
@@ -148,21 +148,17 @@ test.describe('DAM Asset Card — Explorer view', () => {
     await adminPage.mouse.click(10, 10);
   });
 
-  test('three-dot button on directory in explorer grid opens actions menu', async ({ adminPage }) => {
+  test('three-dot button on directory in explorer grid opens actions menu', async ({ adminPage, createRootDirectory, uid }) => {
+    const name = `actions_${uid}`;
+    await createRootDirectory(name);
     const explorerActive = await navigateToExplorer(adminPage);
     if (!explorerActive) {
       test.skip(true, 'Explorer mode not enabled (DAM_EXPLORER_ENABLED=false)');
       return;
     }
 
-    const folderIcon = adminPage.locator('.icon-dam-folder').first();
-    const hasFolders = await folderIcon.isVisible({ timeout: 5000 }).catch(() => false);
-    if (!hasFolders) {
-      test.skip(true, 'No sub-directories visible in explorer');
-      return;
-    }
-
-    const folderCard = folderIcon.locator('..').first();
+    await closeApShell(adminPage);
+    const folderCard = adminPage.getByTitle(name, { exact: true }).locator('..');
     await folderCard.hover();
     await folderCard.locator('.dam-ctx-trigger').first().click();
 

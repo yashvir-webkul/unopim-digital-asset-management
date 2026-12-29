@@ -170,3 +170,20 @@ it('denies folder upload to an admin without the upload permission', function ()
         'directory_id'   => $directory->id,
     ])->assertForbidden();
 });
+
+it('limits active link lookups to the permitted share type in a granted directory', function (string $permission, string $allowed): void {
+    $admin = $this->loginWithPermissions('custom', [$permission]);
+    $directory = Directory::factory()->create();
+    grantDirectoryAccess($admin->role_id, $directory->id);
+
+    $asset = Asset::factory()->create();
+    $directory->assets()->attach($asset->id);
+
+    foreach ([Share::TYPE_ASSET => $asset->id, Share::TYPE_DIRECTORY => $directory->id] as $type => $id) {
+        $this->getJson(route('admin.dam.shared-links.active_for_target', [$type, $id]))
+            ->assertStatus($type === $allowed ? 200 : 403);
+    }
+})->with([
+    ['dam.asset.share', Share::TYPE_ASSET],
+    ['dam.directory.share', Share::TYPE_DIRECTORY],
+]);

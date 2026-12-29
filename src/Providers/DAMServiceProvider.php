@@ -122,7 +122,7 @@ class DAMServiceProvider extends ServiceProvider
         }
     }
 
-    public function boot(Router $router)
+    public function boot(Router $router): void
     {
         $this->app->booted(function (): void {
             $this->bindPimAwareHandler(Exporter::class, fn (): string => class_exists(MeasurementExporter::class)
@@ -140,17 +140,11 @@ class DAMServiceProvider extends ServiceProvider
 
         $router->aliasMiddleware('dam', DAM::class);
 
-        RateLimiter::for('dam-share-thumb', function ($request) {
-            return Limit::perMinute(1200)->by('thumb|'.$request->ip());
-        });
+        RateLimiter::for('dam-share-thumb', fn ($request) => Limit::perMinute(1200)->by('thumb|'.$request->ip()));
 
-        RateLimiter::for('dam-share-view', function ($request) {
-            return Limit::perMinute(120)->by('view|'.$request->ip());
-        });
+        RateLimiter::for('dam-share-view', fn ($request) => Limit::perMinute(120)->by('view|'.$request->ip()));
 
-        RateLimiter::for('dam-share-download', function ($request) {
-            return Limit::perMinute(20)->by('dl|'.$request->ip());
-        });
+        RateLimiter::for('dam-share-download', fn ($request) => Limit::perMinute(20)->by('dl|'.$request->ip()));
 
         RateLimiter::for('dam-ai-tagging', function () {
             $value = DamConfiguration::find('DAM_AI_TAGGING_RATE_LIMIT')?->value;
@@ -199,13 +193,13 @@ class DAMServiceProvider extends ServiceProvider
 
         Blade::anonymousComponentPath(__DIR__.'/../Resources/views/components', 'dam');
 
-        view()->composer('dam::components.explorer.toolbar', function ($view) {
+        view()->composer('dam::components.explorer.toolbar', function ($view): void {
             $view->with('canAiTag', bouncer()->hasPermission('dam.asset.update')
                 && bouncer()->hasPermission('dam.tags.create')
-                && app(AssetAutoTaggingService::class)->isAvailable());
+                && resolve(AssetAutoTaggingService::class)->isAvailable());
         });
 
-        view()->composer('dam::admin.roles.dam-permissions-tab', function ($view) {
+        view()->composer('dam::admin.roles.dam-permissions-tab', function ($view): void {
             $isApiKey = request()->routeIs('admin.configuration.integrations.*');
             $roleId = request()->route('id');
             $role = $roleId && ! $isApiKey ? Role::find($roleId) : null;
@@ -215,7 +209,7 @@ class DAMServiceProvider extends ServiceProvider
                 : null;
 
             $grantedIds = $role
-                ? app(DirectoryRolePermissionRepository::class)->getAllGrantedIds($role->id)
+                ? resolve(DirectoryRolePermissionRepository::class)->getAllGrantedIds($role->id)
                 : [];
             $inheritChildren = (bool) ($settings?->inherit_children ?? false);
 
@@ -224,7 +218,7 @@ class DAMServiceProvider extends ServiceProvider
             $damEnabled = true;
 
             if ($isApiKey) {
-                $apiKeyRepository = app(DirectoryApiKeyPermissionRepository::class);
+                $apiKeyRepository = resolve(DirectoryApiKeyPermissionRepository::class);
 
                 $apiKeySettings = $apiKeyRepository->getSettings((int) $roleId);
                 $grantedIds = $apiKeyRepository->getGrantedIds((int) $roleId);
@@ -261,7 +255,7 @@ class DAMServiceProvider extends ServiceProvider
         ], 'dam-config');
     }
 
-    public function register()
+    public function register(): void
     {
         $helpers = __DIR__.'/../Http/helpers.php';
         if (file_exists($helpers)) {
@@ -316,19 +310,21 @@ class DAMServiceProvider extends ServiceProvider
             }
         }
 
-        $this->mergeConfigFrom(dirname(__DIR__).'/Config/menu.php', 'menu.admin');
+        $this->mergeConfigFrom(__DIR__.'/../Config/menu.php', 'menu.admin');
 
-        $this->mergeConfigFrom(dirname(__DIR__).'/Config/acl.php', 'acl');
+        $this->mergeConfigFrom(__DIR__.'/../Config/acl.php', 'acl');
 
-        $this->mergeConfigFrom(dirname(__DIR__).'/Config/api-acl.php', 'api-acl');
+        $this->mergeConfigFrom(__DIR__.'/../Config/route-access.php', 'route_access');
 
-        $this->mergeConfigFrom(dirname(__DIR__).'/Config/platform_modules.php', 'platform_modules');
+        $this->mergeConfigFrom(__DIR__.'/../Config/api-acl.php', 'api-acl');
 
-        $this->mergeConfigFrom(dirname(__DIR__).'/Config/dam.php', 'dam');
+        $this->mergeConfigFrom(__DIR__.'/../Config/platform_modules.php', 'platform_modules');
 
-        $this->mergeConfigFrom(dirname(__DIR__).'/Config/importers.php', 'importers');
+        $this->mergeConfigFrom(__DIR__.'/../Config/dam.php', 'dam');
 
-        $this->mergeConfigFrom(dirname(__DIR__).'/Config/exporters.php', 'exporters');
+        $this->mergeConfigFrom(__DIR__.'/../Config/importers.php', 'importers');
+
+        $this->mergeConfigFrom(__DIR__.'/../Config/exporters.php', 'exporters');
 
         $this->mergeConfigFrom(
             __DIR__.'/../Config/unopim-vite.php',

@@ -182,16 +182,20 @@ async function ensureAssetOfTypeExists(page, filePath, searchName) {
   await navigateTo(page, 'dam');
   await page.waitForTimeout(500);
 
-  await searchInDataGrid(page, searchName);
+  if (await page.locator('#v-dam-explorer-template').count()) {
+    const response = await page.request.get('/admin/dam/explorer/data', {
+      params: { directory_id: 1, search: searchName },
+    });
+    if (!response.ok()) throw new Error(`Explorer lookup failed (${response.status()})`);
 
-  const exists = await page.locator('h2').filter({ hasText: searchName }).first()
-    .isVisible({ timeout: 3000 })
-    .catch(() => false);
-
-  await navigateTo(page, 'dam');
-  await page.waitForTimeout(300);
-
-  if (exists) return;
+    const { assets } = await response.json();
+    if (assets.some(asset => asset.file_name === searchName)) return;
+  } else {
+    await searchInDataGrid(page, searchName);
+    const exists = await page.locator('h2').filter({ hasText: searchName }).first().isVisible();
+    await navigateTo(page, 'dam');
+    if (exists) return;
+  }
 
   await primeUploadDirectory(page);
 
