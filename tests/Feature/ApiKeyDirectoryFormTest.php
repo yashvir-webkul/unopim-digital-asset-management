@@ -24,18 +24,21 @@ beforeEach(function () {
     ])->assertRedirect()->assertSessionHasNoErrors();
 });
 
-it('shows the directory panel with all directories checked by default', function () {
-    foreach ([
-        route('admin.configuration.integrations.create'),
-        route('admin.configuration.integrations.edit', $this->apiKey->id),
-    ] as $url) {
-        $html = $this->get($url)->assertOk()
-            ->assertSee('dam-directory-permissions-tab', false)
-            ->assertSee(trans('dam::app.admin.permissions.api-key-subtitle'))
-            ->getContent();
+it('defaults to all directories when creating an integration', function (): void {
+    $html = $this->get(route('admin.configuration.integrations.create'))
+        ->assertOk()
+        ->assertSee('dam-directory-permissions-tab', false)
+        ->assertSee(trans('dam::app.admin.permissions.api-key-subtitle'))
+        ->getContent();
 
-        expect($html)->toMatch('/name="dam_all_directories"[^>]*\schecked/');
-    }
+    expect($html)->toMatch('/name="dam_all_directories"[^>]*\schecked/');
+});
+
+it('omits the directory panel and its form fields when editing an integration', function (): void {
+    $this->get(route('admin.configuration.integrations.edit', $this->apiKey->id))
+        ->assertOk()
+        ->assertDontSee('dam-directory-permissions-tab', false)
+        ->assertDontSee('dam_directory_grants_managed', false);
 });
 
 it('saves the chosen directories when a key is updated', function () {
@@ -43,9 +46,6 @@ it('saves the chosen directories when a key is updated', function () {
 
     expect($this->repository->getGrantedIds($this->apiKey->id))->toBe([$this->child->id])
         ->and($this->repository->getSettings($this->apiKey->id)['all_directories'])->toBeFalse();
-
-    $this->get(route('admin.configuration.integrations.edit', $this->apiKey->id))
-        ->assertSee('data-explicit-grants="['.$this->child->id.']"', false);
 });
 
 it('saves the chosen directories when a key is created', function () {
@@ -79,7 +79,7 @@ it('keeps hidden grants when a restricted integration editor saves the visible s
     app(DirectoryPermissionService::class)->flush();
 
     $edit = route('admin.configuration.integrations.edit', $this->apiKey->id);
-    $this->get($edit)->assertOk()->assertSee('dam-directory-permissions-tab', false);
+    $this->get($edit)->assertOk()->assertDontSee('dam-directory-permissions-tab', false);
 
     $this->getJson(route('admin.dam.directory.children', $this->parent->id))
         ->assertOk()->assertJsonFragment(['id' => $this->child->id])->assertJsonMissing(['id' => $hidden->id]);
@@ -91,7 +91,6 @@ it('keeps hidden grants when a restricted integration editor saves the visible s
 
     $this->loginAsAdmin();
     $grants = $this->repository->getGrantedIds($this->apiKey->id);
-    $this->get($edit)->assertOk()->assertSee('data-explicit-grants="'.json_encode($grants).'"', false);
 
     expect($grants)->toEqualCanonicalizing([$this->child->id, $hidden->id]);
 });

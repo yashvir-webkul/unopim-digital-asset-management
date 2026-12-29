@@ -11,7 +11,7 @@
         type="text/x-template"
         id="v-asset-picker-template"
     >
-        <div>
+        <div class="flex min-w-0 flex-1 flex-col">
             <div class="flex items-center flex-wrap gap-1.5 text-sm mb-3" v-if="breadcrumbs.length">
                 <template v-for="(crumb, i) in breadcrumbs" :key="crumb.id">
                     <span
@@ -33,7 +33,18 @@
 
             <x-dam::asset.picker.toolbar />
 
-            <div class="flex mt-4">
+            <div class="mt-4">
+                <slot
+                    name="body-header"
+                    :selectAllRecords="selectAllRecords"
+                    :meta="applied.massActions.meta"
+                    :massActions="available.massActions"
+                    :records="available.records"
+                >
+                </slot>
+            </div>
+
+            <div class="min-h-0 flex-1 overflow-y-auto" style="overscroll-behavior: contain;">
                 <x-dam::datagrid.gallery :isMultiRow="$isMultiRow">
                     <template #header>
                         <slot
@@ -52,16 +63,7 @@
                         </slot>
                     </template>
 
-                    <template #body-header>
-                        <slot
-                            name="body-header"
-                            :selectAllRecords="selectAllRecords"
-                            :meta="applied.massActions.meta"
-                            :massActions="available.massActions"
-                            :records="available.records"
-                        >
-                        </slot>
-                    </template>
+                    <template #body-header></template>
 
                     <template #body>
                         <slot

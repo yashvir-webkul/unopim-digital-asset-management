@@ -179,10 +179,7 @@ class EventServiceProvider extends ServiceProvider
             $viewRenderEventManager->addTemplate('dam::admin.roles.dam-permissions-tab');
         });
 
-        Event::listen([
-            'unopim.admin.configuration.integrations.create.card.access_control.after',
-            'unopim.admin.configuration.integrations.edit.card.access-control.after',
-        ], static function (ViewRenderEventManager $viewRenderEventManager) {
+        Event::listen('unopim.admin.configuration.integrations.create.card.access_control.after', static function (ViewRenderEventManager $viewRenderEventManager) {
             $viewRenderEventManager->addTemplate('dam::admin.roles.dam-permissions-tab');
         });
 

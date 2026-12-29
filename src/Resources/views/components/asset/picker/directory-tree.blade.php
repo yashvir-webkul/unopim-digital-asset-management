@@ -1,11 +1,11 @@
 <x-dam::tree.asset-count-badge />
 
-<div class="p-4 bg-white dark:bg-cherry-900 rounded box-shadow w-[360px]">
+<div class="flex min-w-0 flex-col p-4 bg-white dark:bg-cherry-900 rounded box-shadow w-[360px]" style="max-width: 30%;">
     <p class="flex justify-between text-base text-gray-800 dark:text-white font-semibold mb-4">
         @lang('dam::app.admin.dam.index.directory.title')
     </p>
 
-    <div class="mb-5 text-sm text-gray-600 dark:text-gray-300 flex flex-col gap-2">
+    <div class="min-h-0 flex-1 text-sm text-gray-600 dark:text-gray-300 flex flex-col gap-2">
         <x-dam::tree.search />
 
         <v-directory-tree
@@ -26,11 +26,11 @@
         id="v-directory-tree-template"
     >
     <div
-            class="relative"
+            class="relative min-h-0 flex-1"
             ref="treeContainer"
             v-if="formattedItems"
         >
-            <div class="tree-container text-nowrap overflow-auto" style="max-height: 480px; max-width: 100%;">
+            <div class="tree-container h-full text-nowrap overflow-auto">
                 <div
                     class="flex gap-1 w-full p-1 text-nowrap cursor-pointer"
                     :data-dir-id="formattedItems[0].id"

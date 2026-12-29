@@ -15,7 +15,7 @@
             <slot name="body-header">
                 <div
                     class="flex flex-row gap-2 items-center pb-4"
-                    v-if="$parent.available.records.length && $parent.available.massActions.length"
+                    v-if="!$slots['body-header'] && $parent.available.records.length && $parent.available.massActions.length"
                 >
                     <label
                         for="mass_action_select_all_records"

@@ -12,9 +12,21 @@
     <v-dam-drop-upload class="hidden"></v-dam-drop-upload>
 @endonce
 
+@pushOnce('styles')
+    <style>
+        [role="dialog"]:has(> .dam-picker-content) {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            grid-template-rows: auto minmax(0, 1fr);
+            height: 96dvh;
+            overflow: hidden;
+        }
+    </style>
+@endPushOnce
+
 @pushOnce('scripts')
     <script type="text/x-template" id="v-dam-asset-picker-template">
-        <div>
+        <teleport to="body">
             <x-admin::modal
                 ref="assetPickerModal"
                 type="full"
@@ -28,12 +40,13 @@
                     </div>
                 </x-slot>
 
-                <x-slot:content>
+                <x-slot:content class="dam-picker-content">
                     <v-dam-drop-upload
+                        class="h-full"
                         :current-directory="pickerCurrentDirectory"
                         :can-upload="canUploadAssets"
                     >
-                    <div class="flex gap-3">
+                    <div class="flex h-full gap-3">
                         @if (bouncer()->hasPermission('dam.directory.index'))
                             <x-dam::asset.picker.directory-tree />
                         @endif
@@ -150,7 +163,7 @@
                     </v-dam-drop-upload>
                 </x-slot>
             </x-admin::modal>
-        </div>
+        </teleport>
     </script>
 
     <script type="module">
