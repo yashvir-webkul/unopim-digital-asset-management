@@ -64,30 +64,9 @@ class AssetController extends Controller
         protected AiTaggingJobTrackerService $jobTrackerService,
     ) {}
 
-    protected function assetDirectoryId(?Asset $asset): ?int
-    {
-        if (! $asset) {
-            return null;
-        }
-
-        $dirId = $asset->directories()->value('dam_directories.id');
-
-        return $dirId ? (int) $dirId : null;
-    }
-
     protected function canActOnAsset(?Asset $asset): bool
     {
-        if ($this->permissionService->bypass()) {
-            return true;
-        }
-
-        $dirId = $this->assetDirectoryId($asset);
-
-        if ($dirId === null) {
-            return false;
-        }
-
-        return $this->permissionService->canAccess($dirId);
+        return $this->permissionService->canAccessAsset($asset);
     }
 
     public function index()

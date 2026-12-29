@@ -4,6 +4,7 @@ namespace Webkul\DAM\Services;
 
 use Illuminate\Support\Facades\DB;
 use Laravel\Passport\AccessToken;
+use Webkul\DAM\Models\Asset;
 use Webkul\DAM\Models\Directory;
 use Webkul\DAM\Repositories\DirectoryApiKeyPermissionRepository;
 
@@ -51,6 +52,17 @@ class DirectoryPermissionService
             ->where('role_id', $admin->role_id)
             ->where('all_directories', true)
             ->exists();
+    }
+
+    public function canAccessAsset(?Asset $asset): bool
+    {
+        if ($this->bypass()) {
+            return true;
+        }
+
+        $directoryId = $asset?->directories()->value('dam_directories.id');
+
+        return $directoryId && $this->canAccess((int) $directoryId);
     }
 
     public function viewableIds(): array

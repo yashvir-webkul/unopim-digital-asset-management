@@ -39,6 +39,7 @@ use Webkul\DAM\Helpers\Exporters\Product\MeasurementAwareExporter;
 use Webkul\DAM\Helpers\Importers\Product\Importer as DamProductImporter;
 use Webkul\DAM\Helpers\Importers\Product\MeasurementAwareImporter;
 use Webkul\DAM\Helpers\Normalizers\ProductValuesNormalizer;
+use Webkul\DAM\Http\Middleware\AuthorizeAssetHistory;
 use Webkul\DAM\Http\Middleware\DAM;
 use Webkul\DAM\Integrations\Pim\PimCategoryResolver;
 use Webkul\DAM\Integrations\Pim\PimProductResolver;
@@ -58,6 +59,7 @@ use Webkul\DataTransfer\Helpers\Import;
 use Webkul\DataTransfer\Helpers\Importers\Product\Importer;
 use Webkul\DataTransfer\Validators\JobInstances\Import\CategoryJobValidator;
 use Webkul\DataTransfer\Validators\JobInstances\Import\ProductJobValidator;
+use Webkul\HistoryControl\Http\Controllers\HistoryController;
 use Webkul\Measurement\Helpers\Exporters\ProductExporter as MeasurementExporter;
 use Webkul\Measurement\Helpers\Importers\Product\Importer as MeasurementImporter;
 use Webkul\Product\Contracts\DisplayImageSource;
@@ -355,6 +357,12 @@ class DAMServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../Config/route-access.php', 'route_access');
 
         $this->registerLegacyRoutePermissions();
+
+        $this->mergeConfigFrom(__DIR__.'/../Config/history_permissions.php', 'history.permissions');
+
+        $this->callAfterResolving(HistoryController::class, static function (HistoryController $controller): void {
+            $controller->middleware(AuthorizeAssetHistory::class);
+        });
 
         $this->mergeConfigFrom(__DIR__.'/../Config/api-acl.php', 'api-acl');
 
