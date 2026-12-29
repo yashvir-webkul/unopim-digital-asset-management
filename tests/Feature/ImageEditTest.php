@@ -808,3 +808,21 @@ it('refreshes Storage Used on the dashboard after an image edit', function () {
         ->and(app(DashboardStats::class)->all()['totals']['storage'])
         ->toBe((int) DB::table('dam_assets')->sum('file_size'));
 });
+
+it('keeps the original image size and derivatives when the disk rejects a write', function (): void {
+    $asset = imageAsset($this->disk);
+    $storage = Storage::disk($this->disk);
+    $original = $storage->get($asset->path);
+    $thumbnail = 'thumbnails/'.$asset->path;
+    $storage->put($thumbnail, 'thumbnail');
+    $mock = Mockery::mock($storage);
+    $mock->shouldReceive('put')->once()->andReturnFalse();
+    Storage::set($this->disk, $mock);
+
+    $this->postJson(route('admin.dam.assets.image_edit.resize', $asset->id), ['width' => 100])
+        ->assertStatus(500);
+
+    expect($asset->fresh()->file_size)->toEqual($asset->file_size)
+        ->and($storage->get($asset->path))->toBe($original)
+        ->and($storage->get($thumbnail))->toBe('thumbnail');
+});

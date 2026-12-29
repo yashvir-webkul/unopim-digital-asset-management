@@ -83,6 +83,31 @@ class AiTaggingJobTrackerService
         ], $batch->id);
     }
 
+    public function failOpenBatch(?int $batchId, int $assetId, string $error): void
+    {
+        if (! $batchId) {
+            return;
+        }
+
+        DB::transaction(function () use ($batchId, $assetId, $error): void {
+            $batch = JobTrackBatch::whereKey($batchId)
+                ->whereIn('state', [AbstractJob::STATE_PENDING, AbstractJob::STATE_PROCESSING])
+                ->lockForUpdate()
+                ->first();
+
+            if (! $batch) {
+                return;
+            }
+
+            $this->completeBatch($batch, false);
+
+            if ($track = JobTrack::find($batch->job_track_id)) {
+                $this->recordProgress($track, false);
+                $this->logFailure($track, $assetId, $error);
+            }
+        });
+    }
+
     /**
      * Writes to the downloadable job log, since a session job never flips to failed.
      */

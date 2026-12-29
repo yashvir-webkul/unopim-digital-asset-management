@@ -4,14 +4,18 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Webkul\AiAgent\Http\Client\AiApiClient;
 use Webkul\DAM\Jobs\ProcessAssetUpload;
 use Webkul\DAM\Jobs\TagAssetWithAi;
 use Webkul\DAM\Models\Asset;
 use Webkul\DAM\Models\Directory;
+use Webkul\DAM\Models\UploadBatch;
+use Webkul\DAM\Models\UploadTracker;
 use Webkul\DAM\Services\AiTaggingJobTrackerService;
 use Webkul\DAM\Services\AssetAutoTaggingService;
 use Webkul\DAM\Services\MetadataExtractionService;
+use Webkul\DataTransfer\Helpers\AbstractJob;
 use Webkul\MagicAI\Models\MagicAIPlatform;
 
 beforeEach(function () {
@@ -235,4 +239,69 @@ it('keeps the asset pending when upload finalisation hands off to the tagging jo
     Queue::assertPushed(TagAssetWithAi::class);
 
     expect(aiTaggingPendingFlag($asset->id))->toBeTrue();
+});
+
+function trackedFinalisation(Asset $asset): array
+{
+    $tracker = UploadTracker::create([
+        'uuid'        => (string) Str::uuid(),
+        'user_id'     => auth()->id(),
+        'state'       => UploadTracker::STATE_PROCESSING,
+        'total_files' => 2,
+    ]);
+    $upload = $tracker->batches()->create(['asset_id' => $asset->id, 'state' => UploadBatch::STATE_PROCESSING]);
+    $tag = $tracker->batches()->create(['asset_id' => $asset->id, 'state' => UploadBatch::STATE_PENDING]);
+    $service = app(AiTaggingJobTrackerService::class);
+    $track = $service->ensureSessionJob($tracker);
+    $coreBatch = $service->startBatch($track);
+
+    return [new ProcessAssetUpload($asset->id, $upload->id, true, $tag->id, $coreBatch->id), $tracker, $track, $coreBatch];
+}
+
+it('settles upload and pre-created tagging work only once on a terminal timeout', function (): void {
+    [$job, $tracker, $track, $coreBatch] = trackedFinalisation(liveRefreshImageAsset());
+
+    $job->failed(new RuntimeException('timeout'));
+    $job->failed(new RuntimeException('timeout'));
+
+    expect($tracker->refresh()->state)->toBe(UploadTracker::STATE_COMPLETED)
+        ->and($tracker->failed_files)->toBe(2)
+        ->and($tracker->batches()->where('state', UploadBatch::STATE_FAILED)->count())->toBe(2)
+        ->and($coreBatch->refresh()->state)->toBe(AbstractJob::STATE_PROCESSED)
+        ->and($track->refresh()->invalid_rows_count)->toBe(1)
+        ->and($track->state)->toBe(AbstractJob::STATE_COMPLETED);
+});
+
+it('leaves tagging work with its worker after upload handoff', function (): void {
+    Queue::fake();
+    [$job, $tracker, $track, $coreBatch] = trackedFinalisation(liveRefreshImageAsset());
+    $original = clone $job;
+    runAssetFinalisation($job);
+    Queue::assertPushed(TagAssetWithAi::class);
+
+    $original->failed(new RuntimeException('late timeout'));
+
+    expect($tracker->refresh()->processed_files)->toBe(1)
+        ->and($tracker->failed_files)->toBe(0)
+        ->and($coreBatch->refresh()->state)->toBe(AbstractJob::STATE_PENDING)
+        ->and($track->refresh()->invalid_rows_count)->toBe(0);
+});
+
+it('preserves queued tagging when finalisation times out before settling the upload', function (): void {
+    Queue::fake();
+    $asset = liveRefreshImageAsset();
+    [$job, $tracker, $track, $coreBatch] = trackedFinalisation($asset);
+    $original = clone $job;
+    (new ReflectionMethod($job, 'queueTagging'))->invoke($job, $asset, Directory::getAssetDisk());
+
+    $original->failed(new RuntimeException('timeout after dispatch'));
+    expect($tracker->refresh()->failed_files)->toBe(1)
+        ->and($coreBatch->refresh()->state)->toBe(AbstractJob::STATE_PENDING)
+        ->and($track->refresh()->invalid_rows_count)->toBe(0);
+
+    Queue::pushed(TagAssetWithAi::class)->sole()->failed(new RuntimeException('tagging failed'));
+
+    expect($tracker->refresh()->state)->toBe(UploadTracker::STATE_COMPLETED)
+        ->and($tracker->failed_files)->toBe(2)
+        ->and($track->refresh()->invalid_rows_count)->toBe(1);
 });

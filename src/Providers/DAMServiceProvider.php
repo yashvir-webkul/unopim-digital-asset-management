@@ -20,6 +20,7 @@ use Webkul\Attribute\Models\Attribute;
 use Webkul\Attribute\Models\AttributeTranslation;
 use Webkul\Category\Validator\Catalog\CategoryRequestValidator;
 use Webkul\Category\Validator\Catalog\CategoryValidator;
+use Webkul\Core\Tree;
 use Webkul\DAM\ApiDataSource\Catalog\ConfigurableProductDataSource;
 use Webkul\DAM\ApiDataSource\Catalog\SimpleProductDataSource;
 use Webkul\DAM\Console\Commands\BackfillThumbnails;
@@ -62,6 +63,7 @@ use Webkul\Measurement\Helpers\Importers\Product\Importer as MeasurementImporter
 use Webkul\Product\Contracts\DisplayImageSource;
 use Webkul\Product\Normalizer\ProductAttributeValuesNormalizer;
 use Webkul\SmartImport\Contracts\MediaStore;
+use Webkul\User\Bouncer;
 use Webkul\User\Models\Role;
 use Webkul\Webhook\Registry\EventRegistry;
 use Webkul\Webhook\Services\WebhookService as BaseWebhookService;
@@ -95,6 +97,42 @@ class DAMServiceProvider extends ServiceProvider
         $this->app->bind($coreClass, fn (Application $app): object => $this->pimEnabled()
             ? $app->make($damClass())
             : $app->build($coreClass));
+    }
+
+    /**
+     * UnoPim v3.1.5 skips routes without a primary ACL key. Mirror the 3.x
+     * permission choices for those DAM routes and leave native checks intact.
+     */
+    protected function registerLegacyRoutePermissions(): void
+    {
+        if (method_exists(Bouncer::class, 'canAccessRoute')) {
+            return;
+        }
+
+        $this->callAfterResolving('acl', static function (Tree $acl): void {
+            $access = config('route_access', []);
+
+            foreach (array_keys($acl->alternateRoles + $access) as $route) {
+                if (! str_starts_with($route, 'admin.dam.') || isset($acl->roles[$route])) {
+                    continue;
+                }
+
+                $configured = $access[$route] ?? [];
+
+                if (! is_array($configured)) {
+                    continue;
+                }
+
+                $permissions = array_unique(array_merge($acl->alternateRoles[$route] ?? [], $configured));
+
+                if (! $permissions) {
+                    continue;
+                }
+
+                $acl->roles[$route] = array_shift($permissions);
+                $acl->alternateRoles[$route] = $permissions;
+            }
+        });
     }
 
     protected function registerAssetWebhookEvents(): void
@@ -315,6 +353,8 @@ class DAMServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../Config/acl.php', 'acl');
 
         $this->mergeConfigFrom(__DIR__.'/../Config/route-access.php', 'route_access');
+
+        $this->registerLegacyRoutePermissions();
 
         $this->mergeConfigFrom(__DIR__.'/../Config/api-acl.php', 'api-acl');
 

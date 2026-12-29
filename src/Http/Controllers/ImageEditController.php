@@ -726,7 +726,12 @@ class ImageEditController
      */
     private function storeEditedImage(Asset $asset, string $disk, string $contents): void
     {
-        Storage::disk($disk)->put($asset->path, $contents);
+        abort_unless(
+            Storage::disk($disk)->put($asset->path, $contents),
+            500,
+            trans('dam::app.admin.dam.asset.edit.image-editor.error-operation')
+        );
+
         $this->clearCache($asset->path, $disk);
 
         $asset->file_size = strlen($contents);

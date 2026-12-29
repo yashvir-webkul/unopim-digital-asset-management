@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Webkul\DAM\Helpers\Importers\Asset\Importer;
 use Webkul\DAM\Jobs\ProcessAssetUpload;
+use Webkul\DAM\Jobs\SendBulkAssetWebhook;
 use Webkul\DAM\Models\Asset;
 use Webkul\DAM\Models\AssetProperty;
 use Webkul\DAM\Models\Directory;
@@ -16,17 +17,18 @@ use Webkul\DataTransfer\Helpers\Import;
 use Webkul\DataTransfer\Models\JobInstances;
 use Webkul\DataTransfer\Models\JobTrack;
 use Webkul\DataTransfer\Models\JobTrackBatch;
+use Webkul\Webhook\Models\Webhook;
 
 function atomicPng(): string
 {
     return base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC');
 }
 
-function atomicImport(array $rows, string $conflictStrategy = 'skip'): Importer
+function atomicImport(array $rows, string $conflictStrategy = 'skip', bool $autoTag = false): Importer
 {
     $jobInstance = JobInstances::factory()->importJob()->create([
         'entity_type' => 'assets',
-        'filters'     => ['conflict_strategy' => $conflictStrategy, 'auto_tag' => false],
+        'filters'     => ['conflict_strategy' => $conflictStrategy, 'auto_tag' => $autoTag],
     ]);
 
     $jobTrack = JobTrack::factory()->create([
@@ -187,4 +189,47 @@ it('removes the storage folder a rolled-back row created', function () {
     atomicImport([atomicRow('nested.png', 'Root/Brand New', json_encode([['name' => 'colour', 'value' => 'x']]))]);
 
     Storage::disk(Directory::getAssetDisk())->assertMissing('assets/Root/Brand New');
+});
+
+it('keeps a committed asset and its file when an after-commit callback throws', function (): void {
+    Asset::created(function (): void {
+        DB::afterCommit(fn () => throw new RuntimeException('Queue unavailable'));
+    });
+
+    $importer = atomicImport([atomicRow('committed.png')]);
+
+    $this->assertDatabaseHas('dam_assets', ['path' => 'assets/Root/committed.png']);
+    Storage::disk(Directory::getAssetDisk())->assertExists('assets/Root/committed.png');
+    expect($importer->getCreatedItemsCount())->toBe(1);
+});
+
+it('does not leave an AI tagging claim after an overwrite rolls back', function (): void {
+    $asset = Asset::factory()->create(['path' => 'assets/Root/claim.png', 'file_name' => 'claim.png']);
+    Storage::disk(Directory::getAssetDisk())->put($asset->path, 'original');
+    AssetProperty::creating(fn () => throw new RuntimeException('property failed'));
+
+    atomicImport([atomicRow('claim.png', 'Root', json_encode([['name' => 'colour', 'value' => 'x']]))], 'overwrite', true);
+
+    expect((int) cache()->get("dam.ai_tagging.pending.{$asset->id}", 0))->toBe(0);
+    Storage::disk(Directory::getAssetDisk())->assertExists($asset->path);
+    Bus::assertNotDispatched(ProcessAssetUpload::class);
+});
+
+it('queues only committed overwrites in a mixed webhook batch', function (): void {
+    Webhook::create(['name' => 'Asset updates', 'url' => 'https://example.com/hook', 'is_active' => true, 'events' => ['asset.updated']]);
+    $failed = Asset::factory()->create(['path' => 'assets/Root/fail.png', 'file_size' => 3]);
+    $saved = Asset::factory()->create(['path' => 'assets/Root/save.png', 'file_size' => 3]);
+    $disk = Storage::disk(Directory::getAssetDisk());
+    $disk->put($failed->path, 'old');
+    $disk->put($saved->path, 'old');
+    AssetProperty::creating(fn () => throw new RuntimeException('property failed'));
+
+    atomicImport([
+        atomicRow('fail.png', 'Root', json_encode([['name' => 'colour', 'value' => 'x']])),
+        atomicRow('save.png'),
+    ], 'overwrite');
+
+    Bus::assertDispatchedTimes(SendBulkAssetWebhook::class, 1);
+    Bus::assertDispatched(SendBulkAssetWebhook::class, fn (SendBulkAssetWebhook $job): bool => (new ReflectionProperty($job, 'assetIds'))->getValue($job) === [$saved->id]);
+    expect($disk->get($failed->path))->toBe('old');
 });

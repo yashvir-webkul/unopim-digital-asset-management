@@ -7,6 +7,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Webkul\DAM\Models\Asset;
@@ -42,11 +43,38 @@ class ProcessAssetUpload implements ShouldQueue
     }
 
     /**
-     * Releases this job's pending claim when the worker dies outside handle(), such as on a timeout.
+     * Settle unfinished upload work and leave handed-off tagging to its own worker.
      */
     public function failed(?\Throwable $exception = null): void
     {
         $this->releaseAiTaggingPending(resolve(AssetAutoTaggingService::class));
+
+        $batch = $this->batchId ? UploadBatch::find($this->batchId) : null;
+
+        if ($batch && ! in_array($batch->state, [UploadBatch::STATE_PENDING, UploadBatch::STATE_PROCESSING], true)) {
+            return;
+        }
+
+        $error = $exception?->getMessage() ?: 'Asset processing failed.';
+
+        $this->settleUndispatchedTagging($error);
+        $this->settleBatch($batch, $batch?->tracker, failed: true, error: $error);
+    }
+
+    protected function settleUndispatchedTagging(string $error): void
+    {
+        if (! $this->tagBatchId && ! $this->trackBatchId) {
+            return;
+        }
+
+        $tagBatch = $this->tagBatchId ? UploadBatch::find($this->tagBatchId) : null;
+
+        if ($tagBatch && $tagBatch->state !== UploadBatch::STATE_PENDING) {
+            return;
+        }
+
+        resolve(AiTaggingJobTrackerService::class)->failOpenBatch($this->trackBatchId, $this->assetId, $error);
+        $this->settleBatch($tagBatch, $tagBatch?->tracker, failed: true, error: $error);
     }
 
     public function handle(MetadataExtractionService $metadataService, AssetAutoTaggingService $taggingService, AiTaggingJobTrackerService $jobTracker): void
@@ -65,6 +93,7 @@ class ProcessAssetUpload implements ShouldQueue
         if (! $asset) {
             $this->releaseAiTaggingPending($taggingService);
 
+            $this->settleUndispatchedTagging('Asset deleted before AI tagging.');
             $this->settleBatch($batch, $tracker, failed: false);
 
             return;
@@ -86,24 +115,21 @@ class ProcessAssetUpload implements ShouldQueue
             $this->dispatchThumbnailJob($asset);
 
             if ($this->tagBatchId) {
-                TagAssetWithAi::dispatch($asset->id, $disk, $this->tagBatchId, userId: $this->userId, trackBatchId: $this->trackBatchId);
+                $this->queueTagging($asset, $disk);
             } elseif ($this->autoTagEligible && $asset->file_type === 'image' && $taggingService->isEnabled()) {
                 $this->dispatchTaggingJob($asset, $disk, $tracker, $jobTracker);
             }
 
-            $this->releaseAiTaggingPending($taggingService);
-
             $this->settleBatch($batch, $tracker, failed: false);
-        } catch (\Throwable $e) {
             $this->releaseAiTaggingPending($taggingService);
-
+        } catch (\Throwable $e) {
             Log::warning('DAM asset finalisation failed.', [
                 'asset'   => $this->assetId,
                 'batch'   => $this->batchId,
                 'message' => $e->getMessage(),
             ]);
 
-            $this->settleBatch($batch, $tracker, failed: true, error: $e->getMessage());
+            $this->failed($e);
         }
     }
 
@@ -195,13 +221,10 @@ class ProcessAssetUpload implements ShouldQueue
      */
     protected function dispatchTaggingJob(Asset $asset, string $disk, ?UploadTracker $tracker, AiTaggingJobTrackerService $jobTracker): void
     {
-        $tagBatchId = null;
-        $trackBatchId = null;
-
         if ($tracker) {
             $jobTrack = $jobTracker->ensureSessionJob($tracker);
 
-            $tagBatchId = UploadBatch::create([
+            $this->tagBatchId = UploadBatch::create([
                 'upload_tracker_id' => $tracker->id,
                 'asset_id'          => $asset->id,
                 'state'             => UploadBatch::STATE_PENDING,
@@ -210,10 +233,29 @@ class ProcessAssetUpload implements ShouldQueue
             UploadTracker::whereKey($tracker->id)->increment('total_files');
 
             if ($jobTrack) {
-                $trackBatchId = $jobTracker->startBatch($jobTrack)->id;
+                $this->trackBatchId = $jobTracker->startBatch($jobTrack)->id;
             }
         }
 
-        TagAssetWithAi::dispatch($asset->id, $disk, $tagBatchId, userId: $this->userId, trackBatchId: $trackBatchId);
+        $this->queueTagging($asset, $disk);
+    }
+
+    protected function queueTagging(Asset $asset, string $disk): void
+    {
+        $job = new TagAssetWithAi($asset->id, $disk, $this->tagBatchId, userId: $this->userId, trackBatchId: $this->trackBatchId);
+
+        try {
+            Bus::dispatch($job);
+        } catch (\Throwable $e) {
+            $job->failed($e);
+
+            throw $e;
+        }
+
+        if ($this->tagBatchId) {
+            UploadBatch::whereKey($this->tagBatchId)
+                ->where('state', UploadBatch::STATE_PENDING)
+                ->update(['state' => UploadBatch::STATE_PROCESSING]);
+        }
     }
 }

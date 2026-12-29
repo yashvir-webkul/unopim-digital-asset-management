@@ -1,8 +1,10 @@
 <?php
 
+use Illuminate\Support\Facades\DB;
 use Webkul\AdminApi\Models\Apikey;
 use Webkul\DAM\Models\Directory;
 use Webkul\DAM\Repositories\DirectoryApiKeyPermissionRepository;
+use Webkul\DAM\Services\DirectoryPermissionService;
 use Webkul\User\Models\Admin;
 
 beforeEach(function () {
@@ -66,4 +68,30 @@ it('leaves the directories alone when the panel was not submitted', function () 
     ($this->save)([]);
 
     expect($this->repository->getGrantedIds($this->apiKey->id))->toBe([$this->child->id]);
+});
+
+it('keeps hidden grants when a restricted integration editor saves the visible selection', function (): void {
+    $this->apiKey->update(['permission_type' => 'custom', 'permissions' => []]);
+    $hidden = Directory::factory()->create(['parent_id' => $this->parent->id]);
+    $this->repository->sync($this->apiKey->id, false, false, [$this->child->id, $hidden->id]);
+    $admin = $this->loginWithPermissions('custom', ['configuration.integrations.edit', 'dam.directory', 'dam.directory.index']);
+    DB::table('dam_directory_role')->insert(['role_id' => $admin->role_id, 'directory_id' => $this->child->id]);
+    app(DirectoryPermissionService::class)->flush();
+
+    $edit = route('admin.configuration.integrations.edit', $this->apiKey->id);
+    $this->get($edit)->assertOk()->assertSee('dam-directory-permissions-tab', false);
+
+    $this->getJson(route('admin.dam.directory.children', $this->parent->id))
+        ->assertOk()->assertJsonFragment(['id' => $this->child->id])->assertJsonMissing(['id' => $hidden->id]);
+
+    $this->postJson(route('admin.dam.directory.paths'), ['ids' => [$this->child->id, $hidden->id]])
+        ->assertOk()->assertJsonFragment(['id' => $this->child->id])->assertJsonMissing(['id' => $hidden->id]);
+
+    ($this->save)(['permission_type' => 'custom', 'dam_directory_grants_managed' => 1, 'directories' => [$this->child->id]]);
+
+    $this->loginAsAdmin();
+    $grants = $this->repository->getGrantedIds($this->apiKey->id);
+    $this->get($edit)->assertOk()->assertSee('data-explicit-grants="'.json_encode($grants).'"', false);
+
+    expect($grants)->toEqualCanonicalizing([$this->child->id, $hidden->id]);
 });

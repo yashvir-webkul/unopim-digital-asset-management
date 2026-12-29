@@ -641,9 +641,14 @@ class Importer extends AbstractImporter
     protected function ingestRow(callable $ingest, array $rowData): IngestResult
     {
         $result = null;
+        $committed = false;
 
         try {
-            return DB::transaction(function () use ($ingest, $rowData, &$result): IngestResult {
+            return DB::transaction(function () use ($ingest, $rowData, &$result, &$committed): IngestResult {
+                DB::afterCommit(static function () use (&$committed): void {
+                    $committed = true;
+                });
+
                 $result = $ingest();
 
                 if ($result->status !== 'skipped' && $result->asset) {
@@ -654,6 +659,12 @@ class Importer extends AbstractImporter
                 return $result;
             });
         } catch (\Throwable $e) {
+            if ($committed && $result instanceof IngestResult) {
+                report($e);
+
+                return $result;
+            }
+
             if ($result?->status === 'created' && $result->asset) {
                 $this->ingestionService->discardStoredFile($result->asset->path);
             }

@@ -66,7 +66,7 @@ class TagAssetWithAi implements ShouldQueue
         if (! $asset) {
             $service->clearPending($this->assetId, $this->pendingClaim);
 
-            $this->settleBatch($batch, $tracker, failed: false);
+            $this->settleInterruptedTracking($jobTracker, 'Asset deleted before AI tagging.', skipped: true);
 
             return;
         }
@@ -109,16 +109,19 @@ class TagAssetWithAi implements ShouldQueue
 
         $error = $exception?->getMessage() ?: self::FAILURE_MESSAGE;
 
+        $this->settleInterruptedTracking(resolve(AiTaggingJobTrackerService::class), $error);
+    }
+
+    protected function settleInterruptedTracking(AiTaggingJobTrackerService $jobTracker, string $error, bool $skipped = false): void
+    {
         $created = $this->createdTracking();
 
-        $this->failOpenTrackBatch($this->trackBatchId ?? $created['track_batch_id'] ?? null, $error);
+        $jobTracker->failOpenBatch($this->trackBatchId ?? $created['track_batch_id'] ?? null, $this->assetId, $error);
         $this->failOpenStandaloneJob($created['job_track_id'] ?? null, $error);
 
         $batch = $this->batchId ? UploadBatch::find($this->batchId) : null;
 
-        if ($batch && in_array($batch->state, [UploadBatch::STATE_PENDING, UploadBatch::STATE_PROCESSING], true)) {
-            $this->settleBatch($batch, $batch->tracker, failed: true, error: $error);
-        }
+        $this->settleBatch($batch, $batch?->tracker, failed: ! $skipped, error: $error);
 
         $this->forgetCreatedTracking();
     }
@@ -163,24 +166,6 @@ class TagAssetWithAi implements ShouldQueue
         }
 
         app(AiTaggingJobTrackerService::class)->complete($jobTrack, failed: true, errorMessage: $error);
-    }
-
-    protected function failOpenTrackBatch(?int $trackBatchId, string $error): void
-    {
-        $trackBatch = $trackBatchId ? JobTrackBatch::find($trackBatchId) : null;
-
-        if (! $trackBatch || ! in_array($trackBatch->state, [AbstractJob::STATE_PENDING, AbstractJob::STATE_PROCESSING], true)) {
-            return;
-        }
-
-        $jobTracker = app(AiTaggingJobTrackerService::class);
-
-        $jobTracker->completeBatch($trackBatch, false);
-
-        if ($jobTrack = JobTrack::find($trackBatch->job_track_id)) {
-            $jobTracker->recordProgress($jobTrack, false);
-            $jobTracker->logFailure($jobTrack, $this->assetId, $error);
-        }
     }
 
     /**

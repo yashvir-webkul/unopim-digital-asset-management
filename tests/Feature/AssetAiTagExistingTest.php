@@ -16,6 +16,7 @@ use Webkul\DAM\Models\UploadTracker;
 use Webkul\DAM\Services\DirectoryPermissionService;
 use Webkul\DataTransfer\Helpers\AbstractJob;
 use Webkul\DataTransfer\Models\JobTrack;
+use Webkul\DataTransfer\Models\JobTrackBatch;
 use Webkul\MagicAI\Models\MagicAIPlatform;
 
 beforeEach(function () {
@@ -265,4 +266,29 @@ it('hides the generate AI tags button when AI tagging is disabled', function () 
     $this->get(route('admin.dam.assets.edit', $asset->id))
         ->assertOk()
         ->assertViewHas('canAiTag', fn ($canAiTag) => $canAiTag === false);
+});
+
+it('accounts for a deleted image in both trackers when bulk tagging runs', function (): void {
+    Queue::fake();
+    $first = existingAsset();
+    $second = existingAsset();
+    $client = Mockery::mock(AiApiClient::class);
+    $client->shouldReceive('configure')->andReturnSelf();
+    $client->shouldReceive('chat')->once()->andReturn(['content' => json_encode(['tags' => ['sunset']])]);
+    app()->instance(AiApiClient::class, $client);
+
+    $this->postJson(route('admin.dam.assets.mass_ai_tag'), ['indices' => [$first->id, $second->id]])->assertOk();
+    $tracker = UploadTracker::latest('id')->first();
+    $first->delete();
+
+    foreach (Queue::pushed(TagAssetWithAi::class) as $job) {
+        app()->call([$job, 'handle']);
+    }
+
+    $track = JobTrack::findOrFail($tracker->job_track_id);
+    expect($tracker->refresh()->state)->toBe(UploadTracker::STATE_COMPLETED)
+        ->and($track->state)->toBe(AbstractJob::STATE_COMPLETED)
+        ->and($track->invalid_rows_count)->toBe(1)
+        ->and($track->processed_rows_count)->toBe(1)
+        ->and(JobTrackBatch::where('job_track_id', $track->id)->where('state', AbstractJob::STATE_PROCESSED)->count())->toBe(2);
 });

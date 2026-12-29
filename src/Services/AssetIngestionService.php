@@ -3,9 +3,11 @@
 namespace Webkul\DAM\Services;
 
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Webkul\DAM\Exceptions\DirectoryAccessDeniedException;
 use Webkul\DAM\Exceptions\ForbiddenMediaException;
 use Webkul\DAM\Exceptions\MediaTooLargeException;
@@ -126,7 +128,20 @@ class AssetIngestionService
 
         $batchId = $tracker ? $this->addToTracker($tracker, $asset) : null;
 
-        ProcessAssetUpload::dispatch($asset->id, $batchId, $autoTag, userId: auth()->id())->afterCommit();
+        $assetId = $asset->id;
+        $userId = auth()->id();
+
+        DB::afterCommit(static function () use ($assetId, $batchId, $autoTag, $userId): void {
+            $job = new ProcessAssetUpload($assetId, $batchId, $autoTag, userId: $userId);
+
+            try {
+                Bus::dispatch($job);
+            } catch (\Throwable $e) {
+                $job->failed($e);
+
+                throw $e;
+            }
+        });
 
         return new IngestResult($status, $asset);
     }
@@ -202,7 +217,13 @@ class AssetIngestionService
 
         if ($pending['backup'] !== null && $storage->exists($pending['backup'])) {
             $storage->delete($pending['path']);
-            $storage->move($pending['backup'], $pending['path']);
+
+            throw_unless(
+                $storage->move($pending['backup'], $pending['path']),
+                RuntimeException::class,
+                'Unable to restore asset. Backup retained at '.$pending['backup']
+            );
+
             $storage->deleteDirectory(dirname($pending['backup']));
         }
     }
@@ -220,7 +241,7 @@ class AssetIngestionService
         if ($storage->exists($path)) {
             $backup = self::OVERWRITE_BACKUP_DIRECTORY.'/'.Str::uuid()->toString().'/'.basename($path);
 
-            $storage->move($path, $backup);
+            throw_unless($storage->move($path, $backup), RuntimeException::class, 'Unable to back up asset before overwrite: '.$path);
         }
 
         $this->pendingOverwrite = ['path' => $path, 'backup' => $backup, 'stored' => null, 'disk' => $disk];

@@ -171,8 +171,6 @@
 
                     var pendingCascade = {};
 
-                    var inheritSnapshot = null;
-
                     function childKey(parentId) {
                         return parentId == null ? 'root' : String(parentId);
                     }
@@ -378,24 +376,9 @@
                             return node && ! node.childrenLoaded;
                         }).map(Number);
 
-                        function onAllPrefetchesDone() {
-                            if (isInherit() && inheritSnapshot === null) {
-
-                                inheritSnapshot = Object.keys(selected).map(Number);
-                            }
-                        }
-
-                        if (prefetchIds.length === 0) {
-                            onAllPrefetchesDone();
-                        } else {
-                            var remaining = prefetchIds.length;
-                            prefetchIds.forEach(function (id) {
-                                expandNode(id, function () {
-                                    remaining -= 1;
-                                    if (remaining === 0) onAllPrefetchesDone();
-                                });
-                            });
-                        }
+                        prefetchIds.forEach(function (id) {
+                            expandNode(id);
+                        });
                     }
 
                     function loadAll() {
@@ -449,10 +432,9 @@
                         });
                     }
 
-                    function expandNode(id, onComplete) {
+                    function expandNode(id) {
                         var node = nodes[id];
                         if (! node) {
-                            if (onComplete) onComplete();
                             return;
                         }
 
@@ -462,7 +444,6 @@
                             renderTree();
 
                             if (isInherit()) applyInheritCascade();
-                            if (onComplete) onComplete();
                             return;
                         }
 
@@ -480,12 +461,10 @@
                             renderTree();
 
                             if (isInherit()) applyInheritCascade();
-                            if (onComplete) onComplete();
                         }).catch(function () {
 
                             node.expanded = false;
                             renderTree();
-                            if (onComplete) onComplete();
                         });
                     }
 
@@ -532,7 +511,6 @@
 
                     function onInheritOn() {
 
-                        inheritSnapshot = Object.keys(selected).map(Number);
                         applyInheritCascade();
                         var note = noteEl();
                         if (note) note.style.display = '';
@@ -540,19 +518,10 @@
 
                     function onInheritOff() {
 
-                        var restore = inheritSnapshot
-                            ? inheritSnapshot
-                            : grantedIds.slice();
-                        inheritSnapshot = null;
-
-                        selected = {};
-                        restore.forEach(function (id) { selected[id] = true; });
-
-                        var cbs = mount.querySelectorAll('input.dam-perm-cb');
-                        for (var i = 0; i < cbs.length; i++) {
-                            var id = parseInt(cbs[i].dataset.id, 10);
-                            cbs[i].checked = !! selected[id];
-                        }
+                        mount.querySelectorAll('input.dam-perm-cb').forEach(function (checkbox) {
+                            var id = parseInt(checkbox.dataset.id, 10);
+                            checkbox.checked = !! selected[id];
+                        });
 
                         var note = noteEl();
                         if (note) note.style.display = 'none';
@@ -612,6 +581,11 @@
                         if (isInherit()) applyInheritCascade();
 
                         signalSelectionChange();
+
+                        var node = nodes[id];
+                        if (checking && node && node.hasChildren && ! node.expanded) {
+                            expandNode(id);
+                        }
 
                         if (! routeDirectoryDescendants) return;
 

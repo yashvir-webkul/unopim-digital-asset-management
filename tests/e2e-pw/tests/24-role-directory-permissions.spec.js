@@ -279,3 +279,46 @@ test.describe('Role Edit — Lazy-loading Directory Permission Tree', () => {
   });
 
 });
+
+for (const [form, url] of [
+  ['Create Role', '/admin/settings/roles/create'],
+  ['New Integration', '/admin/configuration/integrations/create'],
+]) {
+  test(`${form} expands selected directories and keeps manual grants when inheritance is disabled`, async ({ adminPage }) => {
+    const respond = data => route => route.fulfill({ json: { data } });
+    await adminPage.route('**/admin/dam/directory', respond([
+      { id: 11, name: 'Audio', has_children: true },
+      { id: 21, name: 'Documents', has_children: true },
+    ]));
+    await adminPage.route('**/admin/dam/directory/children-directory/11', respond([
+      { id: 12, parent_id: 11, name: 'Podcasts' },
+      { id: 13, parent_id: 11, name: 'Sound Logos' },
+    ]));
+    await adminPage.route('**/admin/dam/directory/children-directory/21', respond([
+      { id: 22, parent_id: 21, name: 'Contracts' },
+    ]));
+    await adminPage.route('**/admin/dam/directory/11/descendants', respond([12, 13]));
+    await adminPage.route('**/admin/dam/directory/22/descendants', respond([]));
+
+    await adminPage.goto(url);
+    const all = adminPage.locator('#dam-all-directories-toggle');
+    if (await all.isChecked()) await all.locator('..').click();
+
+    const tree = adminPage.locator('#dam-perm-tree-root');
+    await tree.getByText('Audio', { exact: true }).click();
+    await expect(tree.getByText('Podcasts')).toBeVisible();
+    for (const id of [12, 13]) {
+      await expect(tree.locator(`input[data-id="${id}"]`)).toBeChecked();
+    }
+
+    const inherit = adminPage.locator('#dam-inherit-children-label');
+    await inherit.click();
+    await tree.locator('[data-dam-chevron="21"]').click();
+    await tree.getByText('Contracts', { exact: true }).click();
+    await inherit.click();
+
+    await expect(tree.locator('input[data-id="21"]')).not.toBeChecked();
+    await expect(tree.locator('input[data-id="22"]')).toBeChecked();
+    await expect(adminPage.locator('#dam-directory-selection')).toHaveValue('11,12,13,22');
+  });
+}

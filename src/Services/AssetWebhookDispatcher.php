@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Webkul\DAM\Services;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Webkul\DAM\Jobs\SendAssetWebhook;
 use Webkul\DAM\Jobs\SendBulkAssetWebhook;
@@ -33,28 +34,33 @@ class AssetWebhookDispatcher
 
     public function created(Asset $asset): void
     {
-        if (self::$batching) {
-            self::$batchCreated[] = (int) $asset->id;
-
-            return;
-        }
-
-        $this->fire($asset, self::EVENT_ASSET_CREATED);
+        $this->dispatch($asset, self::EVENT_ASSET_CREATED);
     }
 
     public function updated(Asset $asset): void
     {
-        if (! $asset->wasChanged(self::MEANINGFUL_COLUMNS)) {
+        if ($asset->wasChanged(self::MEANINGFUL_COLUMNS)) {
+            $this->dispatch($asset, self::EVENT_ASSET_UPDATED);
+        }
+    }
+
+    protected function dispatch(Asset $asset, string $event): void
+    {
+        if (! self::$batching) {
+            $this->fire($asset, $event);
+
             return;
         }
 
-        if (self::$batching) {
-            self::$batchUpdated[] = (int) $asset->id;
+        $id = (int) $asset->id;
 
-            return;
-        }
-
-        $this->fire($asset, self::EVENT_ASSET_UPDATED);
+        DB::afterCommit(static function () use ($id, $event): void {
+            if ($event === self::EVENT_ASSET_CREATED) {
+                self::$batchCreated[] = $id;
+            } else {
+                self::$batchUpdated[] = $id;
+            }
+        });
     }
 
     public static function beginBatch(): void

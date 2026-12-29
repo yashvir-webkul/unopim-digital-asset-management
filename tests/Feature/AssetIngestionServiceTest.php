@@ -107,3 +107,35 @@ it('leaves the binary untouched under the update_metadata strategy', function ()
 
     Bus::assertNotDispatched(ProcessAssetUpload::class);
 });
+
+it('stops an overwrite if the original file cannot be backed up', function (): void {
+    $disk = Directory::getAssetDisk();
+    $storage = Storage::disk($disk);
+    $path = 'assets/Root/original.png';
+    $storage->put($path, 'original');
+    Asset::factory()->create(['path' => $path]);
+    $mock = Mockery::mock($storage);
+    $mock->shouldReceive('move')->once()->andReturnFalse();
+    Storage::set($disk, $mock);
+
+    expect(fn () => $this->service->ingest(damPngFixture(), $path, null, 'overwrite', false))
+        ->toThrow(RuntimeException::class);
+    expect($storage->get($path))->toBe('original');
+    Bus::assertNotDispatched(ProcessAssetUpload::class);
+});
+
+it('keeps the recoverable backup if restoration returns false', function (): void {
+    $disk = Directory::getAssetDisk();
+    $storage = Storage::disk($disk);
+    $path = 'assets/Root/original.png';
+    $storage->put($path, 'original');
+    $mock = Mockery::mock($storage);
+    $mock->shouldReceive('move')->once()->andReturnFalse();
+    (new ReflectionMethod($this->service, 'backUpOverwrittenFile'))->invoke($this->service, $path, $disk);
+    Storage::set($disk, $mock);
+
+    expect(fn () => $this->service->restoreOverwrittenFile())->toThrow(RuntimeException::class);
+    $backups = $storage->allFiles('.dam-overwrite-backups');
+    expect($backups)->toHaveCount(1)
+        ->and($storage->get($backups[0]))->toBe('original');
+});

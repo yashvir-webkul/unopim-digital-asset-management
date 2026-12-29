@@ -2,6 +2,7 @@
 
 namespace Webkul\DAM\Traits;
 
+use Illuminate\Support\Facades\DB;
 use Webkul\DAM\Models\UploadBatch;
 use Webkul\DAM\Models\UploadTracker;
 use Webkul\DAM\Services\AiTaggingJobTrackerService;
@@ -15,19 +16,23 @@ trait SettlesUploadBatch
             return;
         }
 
-        $batch->update([
-            'state' => $failed ? UploadBatch::STATE_FAILED : UploadBatch::STATE_PROCESSED,
-            'error' => $failed ? $error : null,
-        ]);
+        DB::transaction(function () use ($batch, $tracker, $failed, $error): void {
+            $settled = UploadBatch::whereKey($batch->id)
+                ->whereIn('state', [UploadBatch::STATE_PENDING, UploadBatch::STATE_PROCESSING])
+                ->update([
+                    'state' => $failed ? UploadBatch::STATE_FAILED : UploadBatch::STATE_PROCESSED,
+                    'error' => $failed ? $error : null,
+                ]);
 
-        if (! $tracker) {
-            return;
-        }
+            if (! $settled || $tracker === null) {
+                return;
+            }
 
-        UploadTracker::whereKey($tracker->id)
-            ->increment($failed ? 'failed_files' : 'processed_files');
+            UploadTracker::whereKey($tracker->id)
+                ->increment($failed ? 'failed_files' : 'processed_files');
 
-        $this->finalizeTrackerIfDone($tracker->id);
+            $this->finalizeTrackerIfDone($tracker->id);
+        });
     }
 
     protected function finalizeTrackerIfDone(int $trackerId): void
