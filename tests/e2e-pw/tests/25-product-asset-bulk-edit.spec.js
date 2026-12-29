@@ -71,7 +71,8 @@ test.describe('Product asset bulk edit', () => {
       adminPage.getByRole('columnheader', { name: new RegExp(escapeRegExp(assetAttribute.name), 'i') })
     ).toBeVisible({ timeout: 30000 });
 
-    const editIcon = adminPage.locator('tbody .icon-edit').first();
+    // Some variants inherit this attribute and render a locked cell.
+    const editIcon = adminPage.locator('tbody td:not(:has([inert])) .icon-edit').first();
     await expect(editIcon).toBeVisible({ timeout: 30000 });
     await editIcon.click();
 

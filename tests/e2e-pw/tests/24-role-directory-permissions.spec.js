@@ -35,25 +35,33 @@ async function gotoCustomRoleEdit(page) {
 }
 
 async function toggleDirectory(page, label) {
-  const cascade = page.waitForResponse(
-    (response) => /\/admin\/dam\/directory\/\d+\/descendants/.test(response.url()),
-    { timeout: 15000 }
-  );
+  const id = await label.locator('input.dam-perm-cb').getAttribute('data-id');
+  const hasChildren = await page.locator(`[data-dam-chevron="${id}"]`).isVisible();
 
-  await label.dispatchEvent('click');
-  await cascade;
+  // A leaf updates synchronously and never requests a subtree.
+  if (!hasChildren) {
+    await label.dispatchEvent('click');
+    return;
+  }
+
+  const [response] = await Promise.all([
+    page.waitForResponse(res => new URL(res.url()).pathname === `/admin/dam/directory/${id}/descendants`),
+    label.dispatchEvent('click'),
+  ]);
+  expect(response.ok()).toBe(true);
 }
 
 async function saveAndCapturePayload(page, roleId) {
+  const save = page.getByRole('button', { name: /save/i }).first();
+  await expect(save).toBeVisible();
+
   const submission = page.waitForRequest(
     (request) => request.url().includes(`/admin/settings/roles/edit/${roleId}`)
       && request.method() === 'POST',
     { timeout: 20000 }
   );
 
-  const save = page.getByRole('button', { name: /save/i }).first();
-  await save.waitFor({ state: 'visible', timeout: 10000 });
-  await save.dispatchEvent('click');
+  await save.click();
 
   const request = await submission;
   await request.response();
@@ -163,25 +171,10 @@ test.describe('Role Edit — Lazy-loading Directory Permission Tree', () => {
     await rootItem.waitFor({ state: 'attached', timeout: 10000 });
 
     const chevron = adminPage.locator(`[data-dam-chevron="${rootId}"]`);
-    const chevronVisible = await chevron
-      .evaluate((el) => el.style.visibility !== 'hidden')
-      .catch(() => false);
+    test.skip(!await chevron.isVisible(), 'Root has no child directories.');
 
-    if (!chevronVisible) {
-
-      test.skip();
-      return;
-    }
-
-    const childrenResponse = adminPage.waitForResponse(
-      (res) =>
-        /\/admin\/dam\/directory\/children-directory\/\d+/.test(res.url()) &&
-        res.request().method() === 'GET',
-      { timeout: 15000 }
-    ).catch(() => null);
-
-    await chevron.click({ force: true });
-    await childrenResponse;
+    // Children may already be present in the initial directory response.
+    await chevron.click();
 
     const parentItem = adminPage.locator(`.v-tree-item[data-id="${rootId}"]`);
     await expect(parentItem).toHaveClass(/active/, { timeout: 10000 });
@@ -237,6 +230,9 @@ test.describe('Role Edit — Lazy-loading Directory Permission Tree', () => {
 
     await toggleDirectory(adminPage, rootLabel());
     await expect(rootCb()).toBeChecked();
+
+    // Rechecking a leaf restores its original value, so make a real edit before saving.
+    await adminPage.locator('#description').fill('Updated by the directory permission test');
 
     const payload = await saveAndCapturePayload(adminPage, roleId);
 
