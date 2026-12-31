@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Siirrä DAM-tiedostot Amazon S3:een',
+        'email'       => 'Sähköpostiosoite',
+        'password'    => 'Salasana',
+        'new'         => 'Ladataanko vain S3:sta puuttuvat tiedostot?',
+        'delete'      => 'Poistetaanko paikalliset tiedostot onnistuneen latauksen jälkeen?',
+        'denied'      => 'Virheelliset kirjautumistiedot.',
+        'deleted'     => 'Paikalliset tiedostot poistettu.',
+        'done'        => 'Siirto valmis.',
+        'failed'      => 'Tiedoston :id siirto epäonnistui.',
+    ],
+
     'platform-module' => [
         'name' => 'Digitaalisen aineiston hallinta (DAM)',
     ],

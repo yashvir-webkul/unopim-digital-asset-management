@@ -105,8 +105,8 @@ it('returns granted_directory_ids from folder upload when new subdirectories are
 
     $response->assertSuccessful();
 
-    $nested = Directory::where('name', 'nested')->where('parent_id', '!=', null)->first();
-    expect($nested)->not->toBeNull();
+    $folder = $root->children()->where('name', 'MyFolder')->sole();
+    $nested = $folder->children()->where('name', 'nested')->sole();
 
     $grantedIds = $response->json('granted_directory_ids');
     expect($grantedIds)->toContain($nested->id);

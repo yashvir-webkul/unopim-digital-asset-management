@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Transfereix els recursos DAM a Amazon S3',
+        'email'       => 'Correu electrònic',
+        'password'    => 'Contrasenya',
+        'new'         => 'Vols pujar només els fitxers que falten a S3?',
+        'delete'      => 'Vols eliminar els fitxers locals després de pujar-los correctament?',
+        'denied'      => 'Credencials incorrectes.',
+        'deleted'     => 'Fitxers locals eliminats.',
+        'done'        => 'Transferència completada.',
+        'failed'      => 'Ha fallat la transferència del recurs :id.',
+    ],
+
     'platform-module' => [
         'name' => 'Gestió d\'actius digitals (DAM)',
     ],

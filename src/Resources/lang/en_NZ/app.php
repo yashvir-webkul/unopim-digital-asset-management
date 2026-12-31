@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Move DAM assets to Amazon S3',
+        'email'       => 'Email address',
+        'password'    => 'Password',
+        'new'         => 'Upload only files missing from S3?',
+        'delete'      => 'Delete local files after a successful upload?',
+        'denied'      => 'Invalid credentials.',
+        'deleted'     => 'Local files deleted.',
+        'done'        => 'DAM migration complete.',
+        'failed'      => 'Migration failed for asset :id.',
+    ],
+
     'platform-module' => [
         'name' => 'Digital Asset Management (DAM)',
     ],

@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'DAM-bestanden naar Amazon S3 overzetten',
+        'email'       => 'E-mailadres',
+        'password'    => 'Wachtwoord',
+        'new'         => 'Alleen bestanden uploaden die ontbreken in S3?',
+        'delete'      => 'Lokale bestanden verwijderen na een geslaagde upload?',
+        'denied'      => 'Ongeldige aanmeldgegevens.',
+        'deleted'     => 'Lokale bestanden verwijderd.',
+        'done'        => 'Overdracht voltooid.',
+        'failed'      => 'Overdracht van bestand :id mislukt.',
+    ],
+
     'platform-module' => [
         'name' => 'Digitaal assetbeheer (DAM)',
     ],

@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Storage;
 use Webkul\DAM\Jobs\MassCopy;
+use Webkul\DAM\Models\Asset;
 use Webkul\DAM\Models\Directory;
 
 beforeEach(function () {
@@ -62,4 +64,19 @@ it('returns 422 when target_directory_id does not exist', function () {
 
     $response->assertUnprocessable();
     $response->assertJsonValidationErrors(['target_directory_id']);
+});
+
+it('does not register a single asset copy when storage cannot copy the file', function () {
+    Storage::fake(Directory::getAssetDisk());
+    $target = Directory::factory()->create();
+    $asset = Asset::factory()->create();
+    $count = Asset::count();
+
+    $this->postJson(route('admin.dam.explorer.copy.asset'), [
+        'asset_id'            => $asset->id,
+        'target_directory_id' => $target->id,
+    ])->assertStatus(500)->assertJsonPath('message', trans('dam::app.admin.dam.asset.datagrid.file-process-failed'));
+
+    expect(Asset::count())->toBe($count)
+        ->and($target->assets()->exists())->toBeFalse();
 });

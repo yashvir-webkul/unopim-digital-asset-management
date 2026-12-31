@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Prijenos DAM datoteka na Amazon S3',
+        'email'       => 'Adresa e-pošte',
+        'password'    => 'Lozinka',
+        'new'         => 'Prenijeti samo datoteke koje nedostaju na S3?',
+        'delete'      => 'Izbrisati lokalne datoteke nakon uspješnog prijenosa?',
+        'denied'      => 'Neispravni podaci za prijavu.',
+        'deleted'     => 'Lokalne datoteke su izbrisane.',
+        'done'        => 'Prijenos je dovršen.',
+        'failed'      => 'Prijenos datoteke :id nije uspio.',
+    ],
+
     'platform-module' => [
         'name' => 'Upravljanje digitalnom imovinom (DAM)',
     ],

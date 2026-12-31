@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => '將 DAM 資產移至 Amazon S3',
+        'email'       => '電子郵件地址',
+        'password'    => '密碼',
+        'new'         => '只上傳 S3 中沒有的檔案嗎？',
+        'delete'      => '上傳成功後刪除本機檔案嗎？',
+        'denied'      => '登入資訊無效。',
+        'deleted'     => '已刪除本機檔案。',
+        'done'        => '移轉完成。',
+        'failed'      => '無法移轉資產 :id。',
+    ],
+
     'platform-module' => [
         'name' => '數位資產管理（DAM）',
     ],

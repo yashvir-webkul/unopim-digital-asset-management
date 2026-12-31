@@ -54,15 +54,15 @@ class CopyController extends Controller
         }
 
         $disk = Directory::getAssetDisk();
-        $baseName = pathinfo($asset->file_name, PATHINFO_FILENAME);
-        $ext = $asset->extension ? '.'.$asset->extension : '';
-        $newName = $this->uniqueAssetName($baseName, $ext, $targetId);
-
         $targetDirectory = Directory::findOrFail($targetId);
+        [$newName] = $targetDirectory->availableAssetNames([$asset->file_name]);
         $targetDirStoragePath = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $targetDirectory->generatePath());
-        Storage::disk($disk)->makeDirectory($targetDirStoragePath);
+        Directory::ensureLocalDirectory($targetDirStoragePath);
         $newStoragePath = $targetDirStoragePath.'/'.$newName;
-        Storage::disk($disk)->copy($asset->path, $newStoragePath);
+
+        if (! Storage::disk($disk)->copy($asset->path, $newStoragePath)) {
+            return response()->json(['message' => trans('dam::app.admin.dam.asset.datagrid.file-process-failed')], 500);
+        }
 
         $newAsset = Asset::create([
             'file_name' => $newName,
@@ -232,34 +232,6 @@ class CopyController extends Controller
         );
 
         return response()->json(['queued' => true]);
-    }
-
-    private function uniqueAssetName(string $base, string $ext, int $dirId): string
-    {
-        $candidate = $base.$ext;
-        if (! $this->assetNameExists($candidate, $dirId)) {
-            return $candidate;
-        }
-
-        $candidate = $base.' (copy)'.$ext;
-        if (! $this->assetNameExists($candidate, $dirId)) {
-            return $candidate;
-        }
-
-        $i = 1;
-        do {
-            $candidate = $base.' (copy) ('.$i.')'.$ext;
-            $i++;
-        } while ($this->assetNameExists($candidate, $dirId));
-
-        return $candidate;
-    }
-
-    private function assetNameExists(string $name, int $dirId): bool
-    {
-        return Asset::where('file_name', $name)
-            ->whereHas('directories', fn ($q) => $q->where('dam_directories.id', $dirId))
-            ->exists();
     }
 
     private function deepCopyStructure(Directory $source, Directory $newParent): void

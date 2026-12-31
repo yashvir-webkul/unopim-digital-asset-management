@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'DAM 자산을 Amazon S3로 이전',
+        'email'       => '이메일 주소',
+        'password'    => '비밀번호',
+        'new'         => 'S3에 없는 파일만 업로드하시겠습니까?',
+        'delete'      => '업로드 성공 후 로컬 파일을 삭제하시겠습니까?',
+        'denied'      => '로그인 정보가 올바르지 않습니다.',
+        'deleted'     => '로컬 파일을 삭제했습니다.',
+        'done'        => '이전이 완료되었습니다.',
+        'failed'      => '자산 :id 이전에 실패했습니다.',
+    ],
+
     'platform-module' => [
         'name' => '디지털 자산 관리(DAM)',
     ],

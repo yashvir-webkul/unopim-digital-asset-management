@@ -988,6 +988,9 @@ app.component('v-dam-tab', {
 
         goTo(dir, isRoot = false, skipHistory = false, fromTree = false) {
             if (! dir?.id) return;
+            if (fromTree && Number(dir.id) === Number(this.currentDirId) && this.selection.ids.length) return;
+
+            this.closeFolderPicker();
             this.clearSelection();
             this.currentDirId = dir.id;
             try { localStorage.setItem('dam_explorer_active_dir', dir.id); } catch {}
@@ -1387,6 +1390,12 @@ app.component('v-dam-tab', {
             this.executePaste(this.currentDirId);
         },
 
+        onPasteCompleted() {
+            this.$emitter.emit('add-flash', { type: 'success', message: "@lang('dam::app.admin.explorer.context.paste-done')" });
+            this.$emitter.emit('dam:tree-reload');
+            this.fetch();
+        },
+
         executePaste(targetDirId) {
             if (! this.clipboard || ! targetDirId || ! this.canUploadHere || this.pasting || this.operationOverlay.show) return;
             const cb = this.clipboard;
@@ -1398,8 +1407,7 @@ app.component('v-dam-tab', {
                     asset_id:            cb.id,
                     target_directory_id: targetDirId,
                 }).then(() => {
-                    this.$emitter.emit('add-flash', { type: 'success', message: "@lang('dam::app.admin.explorer.context.paste-done')" });
-                    this.fetch();
+                    this.onPasteCompleted();
                 }).catch(err => {
                     this.$emitter.emit('add-flash', { type: 'error', message: err?.response?.data?.message });
                 }).finally(() => { this.pasting = false; });
@@ -1420,8 +1428,7 @@ app.component('v-dam-tab', {
                             .then(({ data: d }) => {
                                 if (d.status === 'completed') {
                                     this.operationOverlay = { show: false, label: '', progress: null, fileCount: null };
-                                    this.$emitter.emit('add-flash', { type: 'success', message: "@lang('dam::app.admin.explorer.context.paste-done')" });
-                                    this.fetch();
+                                    this.onPasteCompleted();
                                 } else if (d.status === 'failed') {
                                     this.operationOverlay = { show: false, label: '', progress: null, fileCount: null };
                                     this.$emitter.emit('add-flash', { type: 'error', message: d.message });

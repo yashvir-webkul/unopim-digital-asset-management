@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Transferir arquivos DAM para o Amazon S3',
+        'email'       => 'Endereço de e-mail',
+        'password'    => 'Senha',
+        'new'         => 'Enviar apenas os arquivos ausentes no S3?',
+        'delete'      => 'Excluir arquivos locais após o envio bem-sucedido?',
+        'denied'      => 'Credenciais inválidas.',
+        'deleted'     => 'Arquivos locais excluídos.',
+        'done'        => 'Transferência concluída.',
+        'failed'      => 'Falha ao transferir o arquivo :id.',
+    ],
+
     'platform-module' => [
         'name' => 'Gestão de ativos digitais (DAM)',
     ],

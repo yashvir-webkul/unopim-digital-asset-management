@@ -4,22 +4,19 @@ declare(strict_types=1);
 
 namespace Webkul\DAM\Jobs;
 
-use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Bus\Dispatchable;
-use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Queue\SerializesModels;
+use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Webkul\DAM\Enums\EventType;
 use Webkul\DAM\Helpers\DashboardStats;
 use Webkul\DAM\Models\Asset;
 use Webkul\DAM\Models\Directory;
+use Webkul\DAM\Services\AssetCopier;
 use Webkul\DAM\Traits\ActionRequest as ActionRequestTrait;
 
 class MassCopy implements ShouldQueue
 {
-    use ActionRequestTrait, Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+    use ActionRequestTrait, Queueable;
 
     public int $timeout = 3600;
 
@@ -29,12 +26,6 @@ class MassCopy implements ShouldQueue
     {
         return now()->addSeconds(3600);
     }
-
-    private const MAX_DEPTH = 100;
-
-    private const ASSET_CHUNK_SIZE = 500;
-
-    private array $usedNames = [];
 
     private int $progressTotal = 0;
 
@@ -59,9 +50,8 @@ class MassCopy implements ShouldQueue
         }
 
         try {
-            $disk = Directory::getAssetDisk();
+            $copier = resolve(AssetCopier::class);
             $targetDirectory = Directory::findOrFail($this->targetId);
-            $targetDirPath = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $targetDirectory->generatePath());
 
             $copyableSources = [];
             $this->progressTotal = count($this->assetIds);
@@ -88,74 +78,17 @@ class MassCopy implements ShouldQueue
 
             $this->progressTotal = max(1, $this->progressTotal);
 
-            if (! empty($this->assetIds)) {
-                $assetTable = (new Asset)->getTable();
-                $pivotTable = (new Asset)->directories()->getTable();
-                $now = now()->toDateTimeString();
+            $onBatch = function (int $count): void {
+                $this->progressDone += $count;
+                $this->updateProgress(
+                    EventType::MASS_COPY->value,
+                    $this->userId,
+                    (int) min(99, round($this->progressDone / $this->progressTotal * 100))
+                );
+            };
 
-                Storage::disk($disk)->makeDirectory($targetDirPath);
-
-                Asset::whereIn('id', $this->assetIds)
-                    ->select(['file_name', 'file_type', 'extension', 'file_size', 'path', 'mime_type', 'meta_data'])
-                    ->chunk(self::ASSET_CHUNK_SIZE, function ($assets) use ($disk, $targetDirPath, $assetTable, $pivotTable, $now) {
-                        $rows = [];
-
-                        foreach ($assets as $asset) {
-                            if (! $asset->path) {
-                                continue;
-                            }
-
-                            $ext = $asset->extension ? '.'.$asset->extension : '';
-                            $base = pathinfo($asset->file_name, PATHINFO_FILENAME);
-                            $newName = $this->resolveUniqueName($base, $ext, $this->targetId);
-                            $newPath = $targetDirPath.'/'.$newName;
-
-                            try {
-                                Storage::disk($disk)->copy($asset->path, $newPath);
-                            } catch (\Throwable $e) {
-                                report($e);
-
-                                continue;
-                            }
-
-                            $rows[] = [
-                                'file_name'  => $newName,
-                                'file_type'  => $asset->file_type,
-                                'extension'  => $asset->extension,
-                                'file_size'  => $asset->file_size,
-                                'path'       => $newPath,
-                                'mime_type'  => $asset->mime_type,
-                                'meta_data'  => $asset->getRawOriginal('meta_data'),
-                                'created_at' => $now,
-                                'updated_at' => $now,
-                            ];
-                        }
-
-                        if (empty($rows)) {
-                            return;
-                        }
-
-                        DB::transaction(function () use ($assetTable, $pivotTable, $rows) {
-                            DB::table($assetTable)->insert($rows);
-
-                            $newIds = DB::table($assetTable)
-                                ->whereIn('path', array_column($rows, 'path'))
-                                ->pluck('id');
-
-                            if ($newIds->isNotEmpty()) {
-                                DB::table($pivotTable)->insert(
-                                    $newIds->map(fn ($id) => ['asset_id' => $id, 'directory_id' => $this->targetId])->all()
-                                );
-                            }
-                        });
-
-                        $this->progressDone += count($rows);
-                        $this->updateProgress(
-                            EventType::MASS_COPY->value,
-                            $this->userId,
-                            (int) min(99, round($this->progressDone / $this->progressTotal * 100))
-                        );
-                    });
+            if ($this->assetIds) {
+                $copier->copyAssets(Asset::whereIn('id', $this->assetIds), $targetDirectory, $onBatch);
             }
 
             foreach ($this->dirIds as $id) {
@@ -172,9 +105,7 @@ class MassCopy implements ShouldQueue
                 $newName = Directory::uniqueName($source->name, $this->targetId);
 
                 $newRoot = Directory::create(['name' => $newName, 'parent_id' => $this->targetId]);
-                $this->usedNames[$newRoot->id] = [];
-                $newRootStoragePath = $targetDirPath.'/'.$newName;
-                $this->deepCopy($source, $newRoot, $newRootStoragePath, 0);
+                $copier->copyDirectory($source, $newRoot, $onBatch);
             }
 
             DashboardStats::invalidate();
@@ -185,133 +116,6 @@ class MassCopy implements ShouldQueue
             $this->markFailed(EventType::MASS_COPY->value, $this->userId, $e->getMessage());
             $this->clearProgress(EventType::MASS_COPY->value, $this->userId);
         }
-    }
-
-    private function deepCopy(Directory $source, Directory $newParent, string $newParentStoragePath, int $initialDepth): void
-    {
-        $disk = Directory::getAssetDisk();
-        $assetTable = (new Asset)->getTable();
-        $pivotTable = (new Asset)->directories()->getTable();
-        $now = now()->toDateTimeString();
-
-        $queue = [[$source->id, $newParent, $newParentStoragePath, $initialDepth]];
-
-        while (! empty($queue)) {
-            [$srcId, $destDir, $destPath, $curDepth] = array_shift($queue);
-
-            if ($curDepth > self::MAX_DEPTH) {
-                throw new \RuntimeException('Directory tree exceeds maximum copy depth of '.self::MAX_DEPTH);
-            }
-
-            Storage::disk($disk)->makeDirectory($destPath);
-
-            Asset::whereHas('directories', fn ($q) => $q->where('dam_directories.id', $srcId))
-                ->select(['file_name', 'file_type', 'extension', 'file_size', 'path', 'mime_type', 'meta_data'])
-                ->chunk(self::ASSET_CHUNK_SIZE, function ($assets) use ($disk, $destPath, $destDir, $assetTable, $pivotTable, $now) {
-                    $rows = [];
-
-                    foreach ($assets as $asset) {
-                        $ext = $asset->extension ? '.'.$asset->extension : '';
-                        $base = pathinfo($asset->file_name, PATHINFO_FILENAME);
-                        $newName = $this->resolveUniqueName($base, $ext, $destDir->id);
-                        $newPath = $destPath.'/'.$newName;
-
-                        try {
-                            Storage::disk($disk)->copy($asset->path, $newPath);
-                        } catch (\Throwable $e) {
-                            report($e);
-
-                            continue;
-                        }
-
-                        $rows[] = [
-                            'file_name'  => $newName,
-                            'file_type'  => $asset->file_type,
-                            'extension'  => $asset->extension,
-                            'file_size'  => $asset->file_size,
-                            'path'       => $newPath,
-                            'mime_type'  => $asset->mime_type,
-                            'meta_data'  => $asset->getRawOriginal('meta_data'),
-                            'created_at' => $now,
-                            'updated_at' => $now,
-                        ];
-                    }
-
-                    if (empty($rows)) {
-                        return;
-                    }
-
-                    DB::transaction(function () use ($assetTable, $pivotTable, $rows, $destDir) {
-                        DB::table($assetTable)->insert($rows);
-
-                        $newIds = DB::table($assetTable)
-                            ->whereIn('path', array_column($rows, 'path'))
-                            ->pluck('id');
-
-                        if ($newIds->isNotEmpty()) {
-                            DB::table($pivotTable)->insert(
-                                $newIds->map(fn ($id) => ['asset_id' => $id, 'directory_id' => $destDir->id])->all()
-                            );
-                        }
-                    });
-
-                    $this->progressDone += count($rows);
-                    $this->updateProgress(
-                        EventType::MASS_COPY->value,
-                        $this->userId,
-                        (int) min(99, round($this->progressDone / $this->progressTotal * 100))
-                    );
-                });
-
-            $srcDir = Directory::with('children:id,name,parent_id')->find($srcId);
-
-            if (! $srcDir) {
-                continue;
-            }
-
-            foreach ($srcDir->children as $child) {
-                $newChild = Directory::create(['name' => $child->name, 'parent_id' => $destDir->id]);
-                $this->usedNames[$newChild->id] = [];
-                $queue[] = [$child->id, $newChild, $destPath.'/'.$newChild->name, $curDepth + 1];
-            }
-        }
-    }
-
-    private function resolveUniqueName(string $base, string $ext, int $dirId): string
-    {
-        if (! isset($this->usedNames[$dirId])) {
-            $this->usedNames[$dirId] = Asset::whereHas(
-                'directories',
-                fn ($q) => $q->where('dam_directories.id', $dirId)
-            )->pluck('file_name')->flip()->toArray();
-        }
-
-        $candidate = $base.$ext;
-
-        if (! isset($this->usedNames[$dirId][$candidate])) {
-            $this->usedNames[$dirId][$candidate] = true;
-
-            return $candidate;
-        }
-
-        $candidate = $base.' (copy)'.$ext;
-
-        if (! isset($this->usedNames[$dirId][$candidate])) {
-            $this->usedNames[$dirId][$candidate] = true;
-
-            return $candidate;
-        }
-
-        $i = 1;
-
-        do {
-            $candidate = $base.' (copy) ('.$i.')'.$ext;
-            $i++;
-        } while (isset($this->usedNames[$dirId][$candidate]));
-
-        $this->usedNames[$dirId][$candidate] = true;
-
-        return $candidate;
     }
 
     public function failed(\Throwable $e): void

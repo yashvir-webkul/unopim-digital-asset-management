@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Chuyển tệp DAM sang Amazon S3',
+        'email'       => 'Địa chỉ email',
+        'password'    => 'Mật khẩu',
+        'new'         => 'Chỉ tải lên các tệp chưa có trên S3?',
+        'delete'      => 'Xóa tệp cục bộ sau khi tải lên thành công?',
+        'denied'      => 'Thông tin đăng nhập không hợp lệ.',
+        'deleted'     => 'Đã xóa tệp cục bộ.',
+        'done'        => 'Đã chuyển xong.',
+        'failed'      => 'Không thể chuyển tệp :id.',
+    ],
+
     'platform-module' => [
         'name' => 'Quản lý tài sản số (DAM)',
     ],

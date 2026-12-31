@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Pindahkan berkas DAM ke Amazon S3',
+        'email'       => 'Alamat surel',
+        'password'    => 'Kata sandi',
+        'new'         => 'Unggah hanya berkas yang belum ada di S3?',
+        'delete'      => 'Hapus berkas lokal setelah berhasil diunggah?',
+        'denied'      => 'Kredensial tidak valid.',
+        'deleted'     => 'Berkas lokal dihapus.',
+        'done'        => 'Pemindahan selesai.',
+        'failed'      => 'Gagal memindahkan berkas :id.',
+    ],
+
     'platform-module' => [
         'name' => 'Manajemen Aset Digital (DAM)',
     ],

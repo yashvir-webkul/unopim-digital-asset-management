@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'DAM dosyalarını Amazon S3 hizmetine taşı',
+        'email'       => 'E-posta adresi',
+        'password'    => 'Parola',
+        'new'         => 'Yalnızca S3 üzerinde bulunmayan dosyalar yüklensin mi?',
+        'delete'      => 'Başarılı yüklemeden sonra yerel dosyalar silinsin mi?',
+        'denied'      => 'Geçersiz giriş bilgileri.',
+        'deleted'     => 'Yerel dosyalar silindi.',
+        'done'        => 'Aktarım tamamlandı.',
+        'failed'      => ':id numaralı dosya aktarılamadı.',
+    ],
+
     'platform-module' => [
         'name' => 'Dijital Varlık Yönetimi (DAM)',
     ],

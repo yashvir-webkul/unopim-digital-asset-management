@@ -210,6 +210,85 @@ test.describe('Role Edit — Lazy-loading Directory Permission Tree', () => {
     await expect(checkbox).not.toBeChecked();
   });
 
+  test('retrying a failed grant lookup keeps changes made before the retry', async ({ adminPage }) => {
+    const roleId = await resolveCustomRoleId(adminPage);
+    const rootId = await resolveRootDirectoryId(adminPage);
+    await grantDirectoryToRole(adminPage, roleId, rootId);
+
+    await adminPage.route('**/admin/dam/directory/paths', route => route.fulfill({ status: 503 }), { times: 1 });
+    await gotoRoleEdit(adminPage, roleId);
+    const retry = adminPage.locator('.dam-perm-retry-grants');
+    await expect(retry).toBeVisible();
+    const root = adminPage.locator(`input.dam-perm-cb[data-id="${rootId}"]`);
+    await expect(root).toBeChecked();
+    await toggleDirectory(adminPage, root.locator('..'));
+    await expect(root).not.toBeChecked();
+
+    const [response] = await Promise.all([
+      adminPage.waitForResponse(res => new URL(res.url()).pathname === '/admin/dam/directory/paths'),
+      retry.click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    const payload = await saveAndCapturePayload(adminPage, roleId);
+    expect(submittedDirectoryIds(payload)).not.toContain(String(rootId));
+  });
+
+  test('blocks role submission until failed subtree loading succeeds on retry', async ({ adminPage }) => {
+    const roleId = await resolveCustomRoleId(adminPage);
+    const rootId = await resolveRootDirectoryId(adminPage);
+    await grantDirectoryToRole(adminPage, roleId, rootId);
+
+    await adminPage.route(/\/admin\/dam\/directory(\?.*)?$/, route => route.fulfill({
+      json: { data: [{ id: rootId, name: 'Root', parent_id: null, has_children: true }] },
+    }));
+
+    let release;
+    const delay = new Promise(resolve => { release = resolve; });
+    let first = true;
+    await adminPage.route('**/directory/*/descendants?tree=1', async route => {
+      if (first) {
+        first = false;
+        await delay;
+        return route.fulfill({ status: 503 });
+      }
+
+      return route.fulfill({ json: { data: [] } });
+    });
+
+    await gotoRoleEdit(adminPage, roleId);
+    await waitForTreeReady(adminPage);
+    const root = adminPage.locator('input.dam-perm-cb[data-id="' + rootId + '"]');
+    await expect(root).toBeChecked();
+    await root.locator('..').dispatchEvent('click');
+
+    const progress = adminPage.locator('#dam-perm-progress');
+    const submitBlocked = () => root.evaluate(input => {
+      const event = new Event('submit', { bubbles: true, cancelable: true });
+      let reachedForm = false;
+      const listener = e => {
+        reachedForm = true;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      input.form.addEventListener('submit', listener, true);
+      input.form.dispatchEvent(event);
+      input.form.removeEventListener('submit', listener, true);
+      return event.defaultPrevented && !reachedForm;
+    });
+
+    await expect(progress).toBeVisible();
+    expect(await submitBlocked()).toBe(true);
+    release();
+    const retry = adminPage.locator('.dam-perm-retry-grants');
+    await expect(retry).toBeVisible();
+    expect(await submitBlocked()).toBe(true);
+    await retry.click();
+    await expect(progress).toBeHidden();
+    await expect(retry).toHaveCount(0);
+    const payload = await saveAndCapturePayload(adminPage, roleId);
+    expect(submittedDirectoryIds(payload)).not.toContain(String(rootId));
+  });
+
   test('checked directory remains checked after saving the role', async ({ adminPage }) => {
     const roleId = await resolveCustomRoleId(adminPage);
     const rootId = await resolveRootDirectoryId(adminPage);

@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Flyt DAM-filer til Amazon S3',
+        'email'       => 'E-mailadresse',
+        'password'    => 'Adgangskode',
+        'new'         => 'Upload kun filer, der mangler i S3?',
+        'delete'      => 'Slet lokale filer efter vellykket upload?',
+        'denied'      => 'Ugyldige loginoplysninger.',
+        'deleted'     => 'Lokale filer er slettet.',
+        'done'        => 'Overførslen er fuldført.',
+        'failed'      => 'Overførslen af fil :id mislykkedes.',
+    ],
+
     'platform-module' => [
         'name' => 'Digital Asset Management (DAM)',
     ],

@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Webkul\Core\Eloquent\Repository;
+use Webkul\DAM\Filesystem\PendingFileDeletion;
 use Webkul\DAM\Models\Asset;
 use Webkul\DAM\Models\Directory;
 use Webkul\DAM\Services\DirectoryPermissionService;
@@ -51,23 +52,12 @@ class DirectoryRepository extends Repository
 
         $this->isDirectoryWritable($hasParent ? $oldDirectory->parent : $oldDirectory, 'rename', $hasParent);
 
-        $newDirectory = parent::update($data, $id);
+        return DB::transaction(function () use ($data, $id, $oldPath) {
+            $directory = parent::update($data, $id);
+            $this->moveDirectoryAssets($directory, $oldPath);
 
-        $newPath = $newDirectory->generatePath();
-
-        if ($oldDirectory->name != $newDirectory->name) {
-            $this->createDirectoryWithStorage($newPath, $oldPath);
-
-            $oldPrefix = Directory::ASSETS_DIRECTORY.'/'.$oldPath.'/';
-            $newPrefix = Directory::ASSETS_DIRECTORY.'/'.$newPath.'/';
-
-            DB::statement(
-                sprintf('UPDATE %sdam_assets SET path = REPLACE(path, ?, ?) WHERE path LIKE ?', DB::getTablePrefix()),
-                [$oldPrefix, $newPrefix, $oldPrefix.'%']
-            );
-        }
-
-        return $newDirectory;
+            return $directory;
+        });
     }
 
     public function delete($id)
@@ -117,46 +107,93 @@ class DirectoryRepository extends Repository
         return $newDirectory;
     }
 
-    public function createDirectoryWithStorage($newPath, $oldPath = null)
+    public function moveDirectoryAssets(Directory $directory, string $oldPath): void
     {
-        try {
-            $newDirectory = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $newPath);
-            $disk = Directory::getAssetDisk();
+        $newPath = $directory->generatePath();
 
-            if (self::hasDotSegment($newPath)) {
-                Log::warning('DAM: skipped storage for a directory path with a "." or ".." segment.', ['path' => $newPath]);
+        if ($newPath === $oldPath) {
+            return;
+        }
 
-                return;
+        $oldPrefix = Directory::ASSETS_DIRECTORY.'/'.$oldPath.'/';
+        $newPrefix = Directory::ASSETS_DIRECTORY.'/'.$newPath.'/';
+
+        $this->createDirectoryWithStorage($newPath, $oldPath);
+
+        $pivot = (new Asset)->directories()->getTable();
+        $assetIds = DB::table($pivot.' as links')
+            ->join($directory->getTable().' as dirs', 'dirs.id', '=', 'links.directory_id')
+            ->whereBetween('dirs._lft', [$directory->_lft, $directory->_rgt])
+            ->select('links.asset_id');
+
+        $connection = DB::getPdo();
+
+        DB::table((new Asset)->getTable())
+            ->whereIn('id', $assetIds)
+            ->whereRaw('LEFT(path, CHAR_LENGTH(?)) = ?', [$oldPrefix, $oldPrefix])
+            ->update([
+                'path' => DB::raw('CONCAT('.$connection->quote($newPrefix).', SUBSTRING(path, CHAR_LENGTH('.$connection->quote($oldPrefix).') + 1))'),
+            ]);
+    }
+
+    public function createDirectoryWithStorage($newPath, $oldPath = null): void
+    {
+        $newDirectory = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $newPath);
+        $disk = Directory::getAssetDisk();
+
+        if (self::hasDotSegment($newPath)) {
+            Log::warning('DAM: skipped storage for a directory path with a "." or ".." segment.', ['path' => $newPath]);
+
+            return;
+        }
+
+        if ($oldPath === $newPath) {
+            return;
+        }
+
+        if (! $oldPath) {
+            Directory::ensureLocalDirectory($newDirectory);
+
+            return;
+        }
+
+        $oldDirectory = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $oldPath);
+
+        if (self::hasDotSegment($oldPath)) {
+            $this->moveLegacyDotDirectoryAssets($disk, $oldDirectory, $newDirectory);
+
+            return;
+        }
+
+        if ($disk === Directory::ASSETS_DISK_AWS) {
+            $storage = Storage::disk($disk);
+
+            $sources = new PendingFileDeletion($disk);
+
+            foreach ($storage->getDriver()->listContents($oldDirectory, true) as $file) {
+                if (! $file->isFile()) {
+                    continue;
+                }
+
+                $target = $newDirectory.substr($file->path(), strlen($oldDirectory));
+
+                if (! $storage->copy($file->path(), $target)) {
+                    throw new \RuntimeException(trans('dam::app.admin.dam.index.directory.cannot-move'));
+                }
+                $sources->add($file->path());
             }
 
-            if (! $oldPath) {
-                Storage::disk($disk)->makeDirectory($newDirectory);
+            DB::afterCommit($sources->delete(...));
 
-                return;
+            return;
+        }
+
+        if (Storage::disk($disk)->exists($oldDirectory)) {
+            if (! Storage::disk($disk)->move($oldDirectory, $newDirectory)) {
+                throw new \RuntimeException(trans('dam::app.admin.dam.index.directory.cannot-move'));
             }
-
-            $oldDirectory = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $oldPath);
-
-            if (self::hasDotSegment($oldPath)) {
-                $this->moveLegacyDotDirectoryAssets($disk, $oldDirectory, $newDirectory);
-
-                return;
-            }
-
-            if ($disk === Directory::ASSETS_DISK_AWS) {
-                Storage::disk($disk)->deleteDirectory($oldDirectory);
-                Storage::disk($disk)->makeDirectory($newDirectory);
-
-                return;
-            }
-
-            if (Storage::disk($disk)->exists($oldDirectory)) {
-                Storage::disk($disk)->move($oldDirectory, $newDirectory);
-            } else {
-                Storage::disk($disk)->makeDirectory($newDirectory);
-            }
-        } catch (\Exception $e) {
-            throw new \Exception($e->getMessage());
+        } else {
+            Directory::ensureLocalDirectory($newDirectory);
         }
     }
 
@@ -171,7 +208,7 @@ class DirectoryRepository extends Repository
             return;
         }
 
-        if (Storage::disk($disk)->exists($directory)) {
+        if (Storage::disk($disk)->directoryExists($directory)) {
             Storage::disk($disk)->deleteDirectory($directory);
         }
     }
@@ -193,7 +230,7 @@ class DirectoryRepository extends Repository
      */
     protected function moveLegacyDotDirectoryAssets(string $disk, string $oldDirectory, string $newDirectory): void
     {
-        Storage::disk($disk)->makeDirectory($newDirectory);
+        Directory::ensureLocalDirectory($newDirectory);
 
         Asset::where('path', 'like', str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $oldDirectory).'/%')
             ->select(['id', 'path'])
@@ -203,7 +240,9 @@ class DirectoryRepository extends Repository
                 $target = $newDirectory.substr($path, strlen($oldDirectory));
 
                 if (Storage::disk($disk)->exists($path) && ! Storage::disk($disk)->exists($target)) {
-                    Storage::disk($disk)->move($path, $target);
+                    if (! Storage::disk($disk)->move($path, $target)) {
+                        throw new \RuntimeException(trans('dam::app.admin.dam.index.directory.cannot-move'));
+                    }
                 }
             });
     }

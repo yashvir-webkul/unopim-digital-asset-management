@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Flytt DAM-filer til Amazon S3',
+        'email'       => 'E-postadresse',
+        'password'    => 'Passord',
+        'new'         => 'Bare laste opp filer som mangler i S3?',
+        'delete'      => 'Slette lokale filer etter vellykket opplasting?',
+        'denied'      => 'Ugyldig påloggingsinformasjon.',
+        'deleted'     => 'Lokale filer er slettet.',
+        'done'        => 'Overføringen er fullført.',
+        'failed'      => 'Overføring av fil :id mislyktes.',
+    ],
+
     'platform-module' => [
         'name' => 'Digital ressursforvaltning (DAM)',
     ],

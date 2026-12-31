@@ -94,6 +94,14 @@ class Directory extends Model implements DirectoryContract
         return self::ASSETS_DISK_PRIVATE;
     }
 
+    public static function ensureLocalDirectory(string $path): void
+    {
+        // S3 prefixes are implicit. A directory marker can overwrite a same-named object.
+        if (self::getAssetDisk() === self::ASSETS_DISK_PRIVATE) {
+            Storage::disk(self::ASSETS_DISK_PRIVATE)->makeDirectory($path);
+        }
+    }
+
     public function privateSupport(string $path, string $disk): bool
     {
         try {
@@ -130,6 +138,35 @@ class Directory extends Model implements DirectoryContract
         }
 
         return $this->privateSupport($path, $disk);
+    }
+
+    public function availableAssetNames(array $names): array
+    {
+        $pending = $names;
+        $reserved = [];
+        $attempt = 0;
+
+        while ($pending !== []) {
+            $existing = $this->assets()->whereIn('file_name', $pending)->pluck('file_name')->flip();
+            $suffix = $attempt === 0 ? ' (copy)' : ' (copy) ('.$attempt.')';
+
+            foreach ($pending as $index => $candidate) {
+                if (! isset($reserved[$candidate]) && ! $existing->has($candidate)) {
+                    $reserved[$candidate] = true;
+                    $names[$index] = $candidate;
+                    unset($pending[$index]);
+
+                    continue;
+                }
+
+                $extension = pathinfo($names[$index], PATHINFO_EXTENSION);
+                $pending[$index] = pathinfo($names[$index], PATHINFO_FILENAME).$suffix.($extension ? '.'.$extension : '');
+            }
+
+            $attempt++;
+        }
+
+        return $names;
     }
 
     public static function uniqueName(string $name, int $parentId): string

@@ -56,7 +56,9 @@ trait Directory
         do {
             $filePath = sprintf('%s/%s', $directory, $newFileName);
 
-            $fileExistsInStorage = Storage::disk($disk)->exists($filePath);
+            $fileExistsInStorage = $disk === ModelDirectory::ASSETS_DISK_AWS
+                ? Storage::disk($disk)->fileExists($filePath)
+                : Storage::disk($disk)->exists($filePath);
             $fileExistsInDatabase = Asset::where('path', $filePath)->exists();
             if (! $fileExistsInStorage && ! $fileExistsInDatabase) {
                 break;

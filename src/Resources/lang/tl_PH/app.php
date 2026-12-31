@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Ilipat ang mga file ng DAM sa Amazon S3',
+        'email'       => 'Email address mo',
+        'password'    => 'Iyong password',
+        'new'         => 'I-upload lang ang mga file na wala sa S3?',
+        'delete'      => 'Burahin ang mga lokal na file pagkatapos ng matagumpay na pag-upload?',
+        'denied'      => 'Mali ang mga detalye sa pag-login.',
+        'deleted'     => 'Nabura na ang mga lokal na file.',
+        'done'        => 'Tapos na ang paglilipat.',
+        'failed'      => 'Hindi nailipat ang file na :id.',
+    ],
+
     'platform-module' => [
         'name' => 'Pamamahala ng Digital na Asset (DAM)',
     ],

@@ -6,7 +6,6 @@ use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Facades\Storage;
 use Webkul\Core\Helpers\Database\DatabaseSequenceHelper;
 use Webkul\DAM\Models\Directory;
 
@@ -34,11 +33,7 @@ class DirectoryTableSeeder extends Seeder
         }
 
         $newDirectory = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, 'Root');
-        $disk = Directory::getAssetDisk();
-
-        if (! Storage::disk($disk)->exists($newDirectory)) {
-            Storage::disk($disk)->makeDirectory($newDirectory);
-        }
+        Directory::ensureLocalDirectory($newDirectory);
 
         if (! $rootExists) {
             $this->backfillRootGrants();

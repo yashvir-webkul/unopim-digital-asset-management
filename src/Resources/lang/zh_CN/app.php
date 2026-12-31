@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => '将 DAM 资源迁移到 Amazon S3',
+        'email'       => '电子邮箱',
+        'password'    => '密码',
+        'new'         => '仅上传 S3 中不存在的文件？',
+        'delete'      => '上传成功后删除本地文件？',
+        'denied'      => '登录信息无效。',
+        'deleted'     => '已删除本地文件。',
+        'done'        => '迁移完成。',
+        'failed'      => '资源 :id 迁移失败。',
+    ],
+
     'platform-module' => [
         'name' => '数字资产管理（DAM）',
     ],

@@ -643,3 +643,44 @@ it('edit view directoryAncestors contains parent chain for nested directory', fu
     $ancestors = $response->viewData('directoryAncestors');
     expect($ancestors->pluck('name')->toArray())->toBe(['Assets', 'Photography', 'Landscapes']);
 });
+
+it('keeps the original asset and directory when a drag move fails', function () {
+    config(['filesystems.default' => 's3']);
+    $disk = Storage::fake('s3');
+    [$src, $dst, $asset] = seedAssetMove();
+    $path = $asset->path;
+    $connector = Mockery::mock($disk);
+    $connector->expects('move')->once()->andReturnFalse();
+    Storage::set('s3', $connector);
+
+    $this->postJson(route('admin.dam.assets.moved'), [
+        'move_item_id'  => $asset->id,
+        'new_parent_id' => $dst->id,
+    ])->assertStatus(500);
+
+    expect($asset->refresh()->path)->toBe($path)
+        ->and($asset->directories()->sole()->id)->toBe($src->id)
+        ->and($disk->get($path))->toBe('fake-content');
+});
+
+it('moves an S3 asset without trusting a stale prefix listing', function () {
+    config(['filesystems.default' => 's3']);
+    $disk = Storage::fake('s3');
+    [$src, $dst, $asset] = seedAssetMove();
+    $path = $asset->path;
+    $existing = 'assets/'.$dst->generatePath().'/'.$asset->file_name;
+    $disk->put($existing, 'keep');
+    $connector = Mockery::mock($disk);
+    $connector->allows('exists')->andReturnFalse();
+    Storage::set('s3', $connector);
+
+    $this->postJson(route('admin.dam.assets.moved'), [
+        'move_item_id'  => $asset->id,
+        'new_parent_id' => $dst->id,
+    ])->assertOk();
+
+    $disk->assertMissing($path);
+    expect($disk->get($existing))->toBe('keep')
+        ->and($disk->get($asset->refresh()->path))->toBe('fake-content')
+        ->and($asset->directories()->sole()->id)->toBe($dst->id);
+});

@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Przenieś pliki DAM do Amazon S3',
+        'email'       => 'Adres e-mail',
+        'password'    => 'Hasło',
+        'new'         => 'Przesłać tylko pliki, których brakuje w S3?',
+        'delete'      => 'Usunąć lokalne pliki po udanym przesłaniu?',
+        'denied'      => 'Nieprawidłowe dane logowania.',
+        'deleted'     => 'Usunięto lokalne pliki.',
+        'done'        => 'Przenoszenie zakończone.',
+        'failed'      => 'Nie udało się przenieść pliku :id.',
+    ],
+
     'platform-module' => [
         'name' => 'Zarządzanie zasobami cyfrowymi (DAM)',
     ],

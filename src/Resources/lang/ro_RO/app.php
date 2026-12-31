@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Transferă fișierele DAM în Amazon S3',
+        'email'       => 'Adresă de e-mail',
+        'password'    => 'Parolă',
+        'new'         => 'Încărcați doar fișierele care lipsesc din S3?',
+        'delete'      => 'Ștergeți fișierele locale după încărcarea cu succes?',
+        'denied'      => 'Date de autentificare incorecte.',
+        'deleted'     => 'Fișierele locale au fost șterse.',
+        'done'        => 'Transfer finalizat.',
+        'failed'      => 'Transferul fișierului :id a eșuat.',
+    ],
+
     'platform-module' => [
         'name' => 'Gestionarea activelor digitale (DAM)',
     ],

@@ -14,163 +14,105 @@ class MoveDamAssetsToS3 extends Command
 {
     protected $signature = 'unopim:dam:move-asset-to-s3';
 
-    protected $description = 'Move DAM asset files to AWS S3 if they exist locally';
-
-    protected $limit = 1000;
-
-    public function handle()
+    public function getDescription(): string
     {
-        $this->authCheck();
+        return trans('dam::app.s3.description');
     }
 
-    public function authCheck()
+    public function handle(): int
     {
-        $email = $this->ask('Enter your Email');
-        $password = $this->secret('Enter your Password');
-        $migrateNew = false;
-        $migrateNewRes = $this->ask('Want to migrate only new uploaded files from your local to s3 (yes/no)');
-
-        if (in_array(strtolower($migrateNewRes), ['yes', 'y'])) {
-            $migrateNew = true;
-        }
-
-        $this->info('Migrate New only flag: '.($migrateNew ? 'Yes' : 'No'));
-
-        $delete = false;
-        $userRes = $this->ask('Want to delete files from local once uploaded to s3? (yes/no)');
-
-        if (in_array(strtolower($userRes), ['yes', 'y'])) {
-            $delete = true;
-        }
-
-        $this->info('Delete flag: '.($delete ? 'Yes' : 'No'));
+        $email = $this->ask(trans('dam::app.s3.email'));
+        $password = $this->secret(trans('dam::app.s3.password'));
+        $onlyNew = $this->confirm(trans('dam::app.s3.new'));
+        $delete = $this->confirm(trans('dam::app.s3.delete'));
 
         $admin = Admin::where('email', $email)->first();
 
-        if ($admin && Hash::check($password, $admin->password)) {
-            $this->moveAssetsTos3($delete, $migrateNew);
-        } else {
-            $this->info('Access Denied : Invalid Credentials.');
+        if (! $admin || ! Hash::check($password, $admin->password)) {
+            $this->error(trans('dam::app.s3.denied'));
+
+            return self::FAILURE;
         }
+
+        return $this->moveAssetsToS3($delete, $onlyNew);
     }
 
-    public function moveAssetsTos3(bool $delete, bool $migrateNew)
+    public function moveAssetsToS3(bool $delete, bool $migrateNew): int
     {
-        $offset = 0;
-        $this->info('Starting migration to aws');
+        $this->info($this->getDescription());
+        $progress = new ProgressBar($this->output, DB::table('dam_assets')->count());
+        $progress->start();
+        $failed = false;
+        $deleted = false;
 
-        $totalAssetCount = DB::table('dam_assets')->count();
-        $progressBar = new ProgressBar($this->output, $totalAssetCount);
-        $progressBar->start();
-        $logs = [];
+        foreach (DB::table('dam_assets')->lazyById(500) as $asset) {
+            try {
+                $paths = array_filter([$asset->path, $this->extractCoverArtPath($asset)]);
 
-        do {
-            $assets = DB::table('dam_assets')
-                ->limit($this->limit)
-                ->offset($offset)
-                ->get();
+                foreach (array_unique($paths) as $path) {
+                    if (! Storage::disk('private')->exists($path)) {
+                        Log::warning('DAM migration source missing', ['asset_id' => $asset->id, 'path' => $path]);
 
-            if ($assets->isEmpty()) {
-                break;
+                        continue;
+                    }
+
+                    // Check the object directly because the connector may cache prefix listings.
+                    if ($migrateNew && Storage::disk('s3')->fileExists($path)) {
+                        continue;
+                    }
+
+                    $this->upload($path);
+
+                    if ($delete) {
+                        $files = $path === $asset->path
+                            ? [$path, 'preview/1356/'.$path, 'thumbnails/'.$path]
+                            : [$path];
+
+                        if (! Storage::disk('private')->delete($files)) {
+                            throw new \RuntimeException(trans('dam::app.admin.dam.asset.datagrid.file-process-failed'));
+                        }
+
+                        $deleted = true;
+                    }
+                }
+            } catch (\Throwable $exception) {
+                report($exception);
+                $failed = true;
+                $this->error(trans('dam::app.s3.failed', ['id' => $asset->id]));
             }
 
-            foreach ($assets as $asset) {
-                $filePath = $asset->path ?? null;
-                if (! $filePath) {
-                    $logs[] = "No file Path for asset ID: ($asset->id)";
-                    $progressBar->advance();
+            $progress->advance();
+        }
 
-                    continue;
-                }
-
-                if ($migrateNew) {
-                    $this->migrateNew($filePath, $delete, $asset, $logs);
-                } else {
-                    $this->migrateAll($filePath, $delete, $asset, $logs);
-                }
-
-                $progressBar->advance();
-            }
-            $offset += $this->limit;
-        } while ($assets->count() === $this->limit);
-        $progressBar->finish();
+        $progress->finish();
         $this->newLine();
-        if ($delete) {
-            $this->info('Files Deleted from your local Private Disk Successfully!!.');
+
+        if ($failed) {
+            return self::FAILURE;
         }
-        Log::info('User data: '.json_encode($logs));
-        $this->info('Done Moving DAM Assets.');
+
+        if ($deleted) {
+            $this->info(trans('dam::app.s3.deleted'));
+        }
+
+        $this->info(trans('dam::app.s3.done'));
+
+        return self::SUCCESS;
     }
 
-    public function migrateAll(string $filePath, bool $delete, $asset, array &$logs)
+    private function upload(string $path): void
     {
-        if (Storage::disk('private')->exists($filePath)) {
-            $fileContents = Storage::disk('private')->get($filePath);
+        $stream = Storage::disk('private')->readStream($path);
 
-            Storage::disk('s3')->put($filePath, $fileContents);
-            if ($delete) {
-                $previewPath = 'preview/1356/'.$filePath;
-                Storage::disk('private')->delete($filePath);
-                Storage::disk('private')->delete($previewPath);
-                Storage::disk('private')->delete('thumbnails/'.$filePath);
+        try {
+            if (! is_resource($stream) || ! Storage::disk('s3')->put($path, $stream)) {
+                throw new \RuntimeException(trans('dam::app.admin.dam.asset.datagrid.storage-upload-failed', ['name' => $path]));
             }
-            $logs[] = "Moved File for asset ID {$asset->id} to s3";
-        } else {
-            $logs[] = "File not Found for asset Path {$asset->path}: $filePath";
-        }
-
-        $this->migrateCoverArt($asset, $delete, $logs, false);
-    }
-
-    public function migrateNew(string $filePath, bool $delete, $asset, array &$logs)
-    {
-        if (Storage::disk('private')->exists($filePath)) {
-            if (! Storage::disk('s3')->exists($filePath)) {
-                $fileContents = Storage::disk('private')->get($filePath);
-                Storage::disk('s3')->put($filePath, $fileContents);
-                if ($delete) {
-                    $previewPath = 'preview/1356/'.$filePath;
-                    Storage::disk('private')->delete($filePath);
-                    Storage::disk('private')->delete($previewPath);
-                    Storage::disk('private')->delete('thumbnails/'.$filePath);
-                }
-                $logs[] = "Moved File for asset ID {$asset->id} to s3";
-            } else {
-                $logs[] = "File for asset ID {$asset->id} already exists on S3. Skipped.";
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
             }
-        } else {
-            $logs[] = "File not Found for asset Path {$asset->path}: $filePath";
         }
-
-        $this->migrateCoverArt($asset, $delete, $logs, true);
-    }
-
-    protected function migrateCoverArt($asset, bool $delete, array &$logs, bool $skipIfExists): void
-    {
-        $coverPath = $this->extractCoverArtPath($asset);
-        if (! $coverPath) {
-            return;
-        }
-
-        if (! Storage::disk('private')->exists($coverPath)) {
-            $logs[] = "Cover art not found for asset ID {$asset->id}: $coverPath";
-
-            return;
-        }
-
-        if ($skipIfExists && Storage::disk('s3')->exists($coverPath)) {
-            $logs[] = "Cover art for asset ID {$asset->id} already exists on S3. Skipped.";
-
-            return;
-        }
-
-        Storage::disk('s3')->put($coverPath, Storage::disk('private')->get($coverPath));
-
-        if ($delete) {
-            Storage::disk('private')->delete($coverPath);
-        }
-
-        $logs[] = "Moved cover art for asset ID {$asset->id} to s3";
     }
 
     protected function extractCoverArtPath($asset): ?string

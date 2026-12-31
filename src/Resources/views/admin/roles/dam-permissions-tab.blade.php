@@ -66,6 +66,10 @@
 
             <div id="dam-directory-tree-wrapper" {{ $allDirectories ? 'style="display:none"' : '' }}>
 
+                <p id="dam-perm-progress" role="status" hidden>
+                    @lang('dam::app.admin.permissions.loading')
+                </p>
+
                 <div id="dam-perm-tree-root"></div>
 
                 <p
@@ -173,6 +177,15 @@
 
                     var changes = {};
                     var revision = 0;
+                    var grantsReady = false;
+                    var pending = new Set();
+                    var failures = new Map();
+                    var progress = root.querySelector('#dam-perm-progress');
+
+                    function updateProgress() {
+                        progress.hidden = pending.size === 0;
+                        mount.setAttribute('aria-busy', String(pending.size > 0));
+                    }
 
                     function childKey(parentId) {
                         return parentId == null ? 'root' : String(parentId);
@@ -218,7 +231,7 @@
                     function markGranted() {
                         Object.keys(nodes).forEach(function (idStr) {
                             var id = parseInt(idStr, 10);
-                            if (grantedSet[id]) selected[id] = true;
+                            if (! changes[id] && grantedSet[id]) selected[id] = true;
                         });
                     }
 
@@ -339,6 +352,8 @@
                         banner.appendChild(btn);
 
                         mount.parentNode.insertBefore(banner, mount);
+
+                        return banner;
                     }
 
                     function clearGrantsWarning() {
@@ -418,7 +433,8 @@
 
                             finalizeMount();
 
-                            if (pathsFailed && grantedIds.length > 0) {
+                            grantsReady = ! pathsFailed;
+                            if (pathsFailed) {
                                 showGrantsWarning(retryGrants);
                             }
                         });
@@ -427,6 +443,7 @@
                     function retryGrants() {
                         fetchPaths().then(function (r) {
                             ingest(r);
+                            grantsReady = true;
                             markGranted();
                             markAncestorsExpanded();
                             renderTree();
@@ -584,6 +601,9 @@
                         var version = ++revision;
 
                         function updateSelection(directoryId) {
+                            pending.delete(directoryId);
+                            failures.get(directoryId)?.remove();
+                            failures.delete(directoryId);
                             changes[directoryId] = version;
                             excluded.delete(directoryId);
                             if (checking) {
@@ -601,11 +621,15 @@
                         if (isInherit()) applyInheritCascade();
                         signalSelectionChange();
 
+                        updateProgress();
                         if (! routeDirectoryDescendants || ! nodes[id].hasChildren) return;
 
-                        // Fetch the entire visible subtree once, including branches not yet opened.
                         var url = routeDirectoryDescendants.replace('__ID__', id) + '?tree=1';
                         function loadSubtree() {
+                            pending.add(id);
+                            failures.delete(id);
+                            updateProgress();
+
                             return getJson(url).then(function (response) {
                                 if (changes[id] !== version) return;
 
@@ -615,7 +639,6 @@
                                     node.childrenLoaded = true;
                                     node.hasChildren = !! childIndex[childId]?.length;
 
-                                    // A more recent click on a branch takes priority over this response.
                                     var current = node;
                                     while (current) {
                                         if (changes[current.id] > version) return;
@@ -630,7 +653,13 @@
                                 if (isInherit()) applyInheritCascade();
                                 signalSelectionChange();
                             }).catch(function () {
-                                if (changes[id] === version) showGrantsWarning(loadSubtree);
+                                if (changes[id] === version) {
+                                    failures.set(id, showGrantsWarning(loadSubtree));
+                                }
+                            }).finally(function () {
+                                if (changes[id] !== version) return;
+                                pending.delete(id);
+                                updateProgress();
                             });
                         }
 
@@ -653,7 +682,17 @@
                     var form = root.closest('form');
                     if (form && ! root.dataset.damPermSubmitBound) {
                         root.dataset.damPermSubmitBound = '1';
-                        form.addEventListener('submit', function () {
+                        form.addEventListener('submit', function (event) {
+                            if (! root.isConnected) return;
+
+                            var all = root.querySelector('#dam-all-directories-toggle');
+                            if (! all?.checked && (! grantsReady || pending.size || failures.size)) {
+                                event.preventDefault();
+                                event.stopImmediatePropagation();
+                                root.scrollIntoView({ block: 'nearest' });
+
+                                return;
+                            }
 
                             form.querySelectorAll('.dam-perm-submit').forEach(function (input) {
                                 input.remove();

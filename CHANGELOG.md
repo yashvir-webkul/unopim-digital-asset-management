@@ -44,6 +44,7 @@
 
 ### Bug Fixes
 
+* Fixed asset and folder copy, move, and deletion operations to prevent data loss and inconsistent records, including during S3 migration.
 * Fixed the asset import validator so the `action` and `validation_strategy` rules are enforced (a malformed rule was skipping the `in:` check).
 * Delete-action import rows that match no asset, or an asset with linked resources, are now reported instead of being skipped silently.
 * Asset export now streams records instead of loading the whole library into memory.

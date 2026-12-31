@@ -1404,9 +1404,6 @@ class AssetController extends Controller
             ], 403);
         }
 
-        $oldDirectory = $asset->directories()->first();
-        $oldPath = sprintf('%s/%s', $oldDirectory->generatePath(), $asset->file_name);
-
         $directory = $this->directoryRepository->find($newParentId);
 
         $directoryPath = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $directory->generatePath());
@@ -1421,28 +1418,26 @@ class AssetController extends Controller
             ], 500);
         }
 
-        $oldAssetFullPath = $asset->path;
+        try {
+            $oldPath = $asset->path;
+            $fileName = $this->generateUniqueFileName($directoryPath, $asset->file_name);
+            $newPath = $directoryPath.'/'.$fileName;
+            Directory::ensureLocalDirectory($directoryPath);
 
-        $asset->directories()->sync($request->input('new_parent_id'));
-        $newDirectory = $asset->directories()->first();
-        $directoryPath = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $newDirectory->generatePath());
-        $uniqueFileName = $this->generateUniqueFileName($directoryPath, $asset->file_name);
-        $newPath = sprintf('%s/%s', $newDirectory->generatePath(), $uniqueFileName);
-        $newAssetFullPath = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $newPath);
-        $asset->update([
-            'path'      => $newAssetFullPath,
-            'file_name' => $uniqueFileName,
-        ]);
+            DB::transaction(function () use ($asset, $newParentId, $fileName, $oldPath, $newPath): void {
+                $asset->directories()->sync($newParentId);
+                $asset->update(['path' => $newPath, 'file_name' => $fileName]);
 
-        $disk = Directory::getAssetDisk();
-        Storage::disk($disk)->makeDirectory($directoryPath);
+                if (! $oldPath || ($oldPath !== $newPath && ! Storage::disk(Directory::getAssetDisk())->move($oldPath, $newPath))) {
+                    throw new \RuntimeException(trans('dam::app.admin.dam.asset.datagrid.file-process-failed'));
+                }
+            });
+        } catch (\Throwable $exception) {
+            report($exception);
 
-        if (
-            $oldAssetFullPath
-            && $oldAssetFullPath !== $newAssetFullPath
-            && Storage::disk($disk)->exists($oldAssetFullPath)
-        ) {
-            Storage::disk($disk)->move($oldAssetFullPath, $newAssetFullPath);
+            return new JsonResponse([
+                'message' => trans('dam::app.admin.dam.asset.datagrid.file-process-failed'),
+            ], 500);
         }
 
         return new JsonResponse([

@@ -1,6 +1,18 @@
 <?php
 
 return [
+    's3' => [
+        'description' => 'Flytta DAM-filer till Amazon S3',
+        'email'       => 'E-postadress',
+        'password'    => 'Lösenord',
+        'new'         => 'Ladda bara upp filer som saknas i S3?',
+        'delete'      => 'Ta bort lokala filer efter lyckad uppladdning?',
+        'denied'      => 'Ogiltiga inloggningsuppgifter.',
+        'deleted'     => 'Lokala filer har tagits bort.',
+        'done'        => 'Överföringen är klar.',
+        'failed'      => 'Det gick inte att överföra filen :id.',
+    ],
+
     'platform-module' => [
         'name' => 'Hantering av digitala tillgångar (DAM)',
     ],
