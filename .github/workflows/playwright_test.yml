@@ -218,7 +218,8 @@ jobs:
           npm install --no-progress
           npm run build
           php artisan serve --host=0.0.0.0 --port=8000 > /tmp/server.log 2>&1 &
-          php artisan queue:work --queue=webhooks,default,system,completeness,publication,dam,dam-bulk,dam-media > /tmp/queue.log 2>&1 &
+          php artisan queue:work --queue=publication --sleep=1 > /tmp/publication-queue.log 2>&1 &
+          php artisan queue:work --queue=webhooks,default,system,completeness,dam,dam-bulk,dam-media > /tmp/queue.log 2>&1 &
           echo "Waiting for server..."
           timeout 30 bash -c 'until curl -s http://127.0.0.1:8000 > /dev/null; do sleep 1; done' || (cat /tmp/server.log && exit 1)
 
@@ -238,7 +239,13 @@ jobs:
           FAMILY_ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD || 'admin123' }}
         run: |
           cd unopim/tests/e2e-pw
-          npx playwright test --reporter=list,html --shard=${{ matrix.shard-index }}/${{ matrix.shard-total }}
+          shard="${{ matrix.shard-index }}/${{ matrix.shard-total }}"
+          npx playwright test --list --reporter=list --shard="$shard" > /tmp/unopim-shard.txt
+          if grep -Fq 'passport-battery-dpp.spec.js' /tmp/unopim-shard.txt; then
+            # UnoPim 3.1.6 persists battery values only when the spec seeds an existing product.
+            (cd ../.. && php tests/e2e-pw/scripts/seed-passport-template-e2e.php)
+          fi
+          npx playwright test --reporter=list,html --shard="$shard"
 
       - name: Clear login rate limiter before DAM suite
         if: always() && steps.unopim_pw.conclusion != 'skipped'
@@ -469,5 +476,6 @@ jobs:
             unopim/packages/Webkul/DAM/tests/api-pw/test-results
             unopim/storage/logs/laravel.log
             /tmp/server.log
+            /tmp/publication-queue.log
             /tmp/queue.log
           retention-days: 1
