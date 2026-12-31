@@ -2,7 +2,6 @@
 
 namespace Webkul\DAM\Database\Seeders;
 
-use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -11,9 +10,12 @@ use Webkul\DAM\Models\Directory;
 
 class DirectoryTableSeeder extends Seeder
 {
-    public function run()
+    /**
+     * Create the root directory and seed its initial permissions.
+     */
+    public function run(): void
     {
-        $now = Carbon::now();
+        $now = now();
 
         $rootExists = Directory::where('name', 'Root')->whereNull('parent_id')->exists();
 
@@ -40,6 +42,9 @@ class DirectoryTableSeeder extends Seeder
         }
     }
 
+    /**
+     * Grant root access to existing custom roles.
+     */
     protected function backfillRootGrants(): void
     {
         if (! Schema::hasTable('dam_directory_role')) {
@@ -55,7 +60,7 @@ class DirectoryTableSeeder extends Seeder
             return;
         }
 
-        $now = Carbon::now();
+        $now = now();
 
         $roleIds = DB::table('roles')
             ->where('permission_type', 'custom')

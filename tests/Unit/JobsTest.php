@@ -404,3 +404,25 @@ it('removes only files written by a directory copy when a missing source causes 
         'status'     => 'failed',
     ]);
 });
+
+it('copies selected directories in request order with a single subtree count query', function (): void {
+    $disk = Storage::fake(Directory::getAssetDisk());
+    $root = Directory::factory()->create();
+    $first = Directory::factory()->create(['parent_id' => $root->id, 'name' => 'First']);
+    $second = Directory::factory()->create(['parent_id' => $root->id, 'name' => 'Second']);
+    $target = Directory::factory()->create(['parent_id' => $root->id, 'name' => 'Target']);
+    $asset = Asset::factory()->create(['file_name' => 'photo.jpg']);
+    $second->assets()->attach($asset->id);
+    $disk->put($asset->path, 'photo');
+    createPendingActionRequest('mass_copy');
+
+    $repository = $this->partialMock(DirectoryRepository::class);
+    $repository->expects('getSubtreeAssetCounts')->once()
+        ->with(Mockery::on(fn (array $ids): bool => count($ids) === 2 && ! array_diff([$first->id, $second->id], $ids)))
+        ->andReturn([$first->id => 0, $second->id => 1]);
+
+    (new MassCopy([], [$second->id, $first->id], $target->id, auth()->id()))->handle();
+
+    expect($target->children()->orderBy('id')->pluck('name')->all())->toBe(['Second', 'First'])
+        ->and($disk->get('assets/'.$target->generatePath().'/Second/photo.jpg'))->toBe('photo');
+});

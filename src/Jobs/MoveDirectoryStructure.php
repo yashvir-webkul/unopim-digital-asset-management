@@ -17,14 +17,20 @@ class MoveDirectoryStructure implements ShouldQueue
 
     public int $timeout = 3600;
 
+    /**
+     * Set the source directory and its new parent.
+     */
     public function __construct(protected int $directoryId, protected int $newParentId, protected int $userId)
     {
         $this->queue = config('dam.queues.bulk');
     }
 
+    /**
+     * Move the directory and update its descendant asset paths.
+     */
     public function handle(): void
     {
-        throw_unless($this->checkedUser($this->userId), \Exception::class, 'User not found');
+        throw_unless($this->checkedUser($this->userId), \Exception::class, trans('dam::app.admin.errors.401'));
 
         $directoryRepository = resolve(DirectoryRepository::class);
 
@@ -57,11 +63,17 @@ class MoveDirectoryStructure implements ShouldQueue
         $this->completed(EventType::MOVE_DIRECTORY_STRUCTURE->value, $this->userId);
     }
 
+    /**
+     * Record the directory move failure.
+     */
     public function failed(\Throwable $exception): void
     {
         $this->markFailed(EventType::MOVE_DIRECTORY_STRUCTURE->value, $this->userId, $exception->getMessage());
     }
 
+    /**
+     * Reattach descendants to their parents in breadth-first order.
+     */
     private function rebuildDescendantNodes(ModelDirectory $root): void
     {
         $queue = [];

@@ -2,6 +2,7 @@
 
 namespace Webkul\DAM\Repositories;
 
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -42,7 +43,10 @@ class DirectoryRepository extends Repository
         return $directory;
     }
 
-    public function update(array $data, $id)
+    /**
+     * Update a directory and move its assets in the same transaction.
+     */
+    public function update(array $data, mixed $id): Directory
     {
         $oldDirectory = $this->find($id);
 
@@ -52,7 +56,7 @@ class DirectoryRepository extends Repository
 
         $this->isDirectoryWritable($hasParent ? $oldDirectory->parent : $oldDirectory, 'rename', $hasParent);
 
-        return DB::transaction(function () use ($data, $id, $oldPath) {
+        return DB::transaction(function () use ($data, $id, $oldPath): Directory {
             $directory = parent::update($data, $id);
             $this->moveDirectoryAssets($directory, $oldPath);
 
@@ -107,6 +111,9 @@ class DirectoryRepository extends Repository
         return $newDirectory;
     }
 
+    /**
+     * Move directory contents and rewrite the asset paths in the subtree.
+     */
     public function moveDirectoryAssets(Directory $directory, string $oldPath): void
     {
         $newPath = $directory->generatePath();
@@ -136,7 +143,10 @@ class DirectoryRepository extends Repository
             ]);
     }
 
-    public function createDirectoryWithStorage($newPath, $oldPath = null): void
+    /**
+     * Create the directory or move its contents from the previous path.
+     */
+    public function createDirectoryWithStorage(string $newPath, ?string $oldPath = null): void
     {
         $newDirectory = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $newPath);
         $disk = Directory::getAssetDisk();
@@ -197,7 +207,10 @@ class DirectoryRepository extends Repository
         }
     }
 
-    public function deleteDirectoryWithStorage($path)
+    /**
+     * Delete the directory contents even when S3 has no directory marker.
+     */
+    public function deleteDirectoryWithStorage(string $path): void
     {
         $directory = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $path);
         $disk = Directory::getAssetDisk();
@@ -247,10 +260,9 @@ class DirectoryRepository extends Repository
             });
     }
 
-    public function copyDirectoryWithStorage($newPath, $oldPath)
+    public function copyDirectoryWithStorage(string $newPath, string $oldPath): void
     {
         $sourcePath = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $oldPath);
-        $destinationPath = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $newPath);
         $disk = Directory::getAssetDisk();
         if (Storage::disk($disk)->exists($sourcePath)) {
         }
@@ -258,7 +270,7 @@ class DirectoryRepository extends Repository
 
     public function getDirectoryTree($id = null)
     {
-        $service = app(DirectoryPermissionService::class);
+        $service = resolve(DirectoryPermissionService::class);
         $applyFilter = ! $service->bypass();
         $allowedIds = $applyFilter ? $service->viewableIds() : null;
 
@@ -292,13 +304,13 @@ class DirectoryRepository extends Repository
             : $this->getAssetCountsRollup();
 
         return $query->get()
-            ->each(fn ($dir) => $dir->assets_total_count = (int) ($rollup[$dir->id] ?? 0))
+            ->each(fn (Directory $dir): int => $dir->assets_total_count = (int) ($rollup[$dir->id] ?? 0))
             ->toTree();
     }
 
     public function getDirectoryTreeOnly()
     {
-        $service = app(DirectoryPermissionService::class);
+        $service = resolve(DirectoryPermissionService::class);
 
         $rootQuery = $this->model->withCount('children')->whereNull('parent_id');
 
@@ -321,7 +333,7 @@ class DirectoryRepository extends Repository
 
     public function getShallowChildren(int $parentId, ?DirectoryPermissionService $service = null, int $offset = 0, int $limit = self::DEFAULT_TREE_PAGE_SIZE): array
     {
-        $service ??= app(DirectoryPermissionService::class);
+        $service ??= resolve(DirectoryPermissionService::class);
 
         $limit = max(1, $limit);
         $offset = max(0, $offset);
@@ -376,13 +388,13 @@ class DirectoryRepository extends Repository
 
     public function getSubtreeAssetCounts(array $ids, ?array $allowedDescendantIds = null): array
     {
-        $ids = array_values(array_unique(array_filter($ids, fn ($id) => $id > 0)));
+        $ids = array_values(array_unique(array_filter($ids, fn (mixed $id): bool => $id > 0)));
 
-        if (empty($ids)) {
+        if ($ids === []) {
             return [];
         }
 
-        if ($allowedDescendantIds !== null && empty($allowedDescendantIds)) {
+        if ($allowedDescendantIds === []) {
             return array_fill_keys($ids, 0);
         }
 
@@ -411,7 +423,7 @@ class DirectoryRepository extends Repository
         ", $bindings);
 
         return collect($rows)
-            ->mapWithKeys(fn ($row) => [(int) $row->id => (int) $row->total])
+            ->mapWithKeys(fn (object $row): array => [(int) $row->id => (int) $row->total])
             ->all();
     }
 
@@ -421,15 +433,15 @@ class DirectoryRepository extends Repository
 
         return $this->model->withCount('assets')
             ->get()
-            ->each(fn ($dir) => $dir->assets_total_count = (int) ($rollup[$dir->id] ?? 0))
+            ->each(fn (Directory $dir): int => $dir->assets_total_count = (int) ($rollup[$dir->id] ?? 0))
             ->toTree();
     }
 
     public function getAncestorPathsForIds(array $ids): Collection
     {
-        $ids = array_values(array_unique(array_filter($ids, fn ($id) => (int) $id > 0)));
+        $ids = array_values(array_unique(array_filter($ids, fn (mixed $id): bool => (int) $id > 0)));
 
-        if (empty($ids)) {
+        if ($ids === []) {
             return collect();
         }
 
@@ -446,7 +458,7 @@ class DirectoryRepository extends Repository
             ORDER BY ancestor._lft
         ", $ids);
 
-        $ancestorIds = collect($rows)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $ancestorIds = collect($rows)->pluck('id')->map(fn (mixed $id): int => (int) $id)->all();
 
         if (empty($ancestorIds)) {
             return collect();
@@ -478,7 +490,7 @@ class DirectoryRepository extends Repository
             ->where('_lft', '>', $node->_lft)
             ->where('_rgt', '<', $node->_rgt)
             ->pluck('id')
-            ->map(fn ($id) => (int) $id)
+            ->map(fn (mixed $id): int => (int) $id)
             ->all();
     }
 
@@ -486,11 +498,11 @@ class DirectoryRepository extends Repository
     {
         $prefix = DB::getTablePrefix();
 
-        if ($allowedDirectoryIds !== null && empty($allowedDirectoryIds)) {
+        if ($allowedDirectoryIds === []) {
             $rows = DB::select("SELECT id FROM {$prefix}dam_directories");
 
             return collect($rows)
-                ->mapWithKeys(fn ($row) => [(int) $row->id => 0])
+                ->mapWithKeys(fn (object $row): array => [(int) $row->id => 0])
                 ->all();
         }
 
@@ -516,7 +528,7 @@ class DirectoryRepository extends Repository
         ", $bindings);
 
         return collect($rows)
-            ->mapWithKeys(fn ($row) => [(int) $row->id => (int) $row->total])
+            ->mapWithKeys(fn (object $row): array => [(int) $row->id => (int) $row->total])
             ->all();
     }
 
@@ -553,7 +565,7 @@ class DirectoryRepository extends Repository
             return null;
         }
 
-        $service = app(DirectoryPermissionService::class);
+        $service = resolve(DirectoryPermissionService::class);
 
         $builder = $this->model->newQuery()
             ->whereRaw('LOWER(name) LIKE ?', ['%'.mb_strtolower($query).'%']);
@@ -575,7 +587,7 @@ class DirectoryRepository extends Repository
         $ids = $directories->pluck('id')->all();
 
         $rows = DB::table("{$table} as anc")
-            ->join("{$table} as child", function ($join) {
+            ->join("{$table} as child", function (JoinClause $join): void {
                 $join->whereColumn('anc._lft', '<=', 'child._lft')
                     ->whereColumn('anc._rgt', '>=', 'child._rgt');
             })

@@ -20,6 +20,9 @@ class CopyDirectory implements ShouldQueue
 
     public int $timeout = 3600;
 
+    /**
+     * Set the source and target directories for the copy.
+     */
     public function __construct(
         protected int $sourceId,
         protected int $targetId,
@@ -28,10 +31,13 @@ class CopyDirectory implements ShouldQueue
         $this->queue = config('dam.queues.bulk');
     }
 
+    /**
+     * Copy a directory and clean up newly written files on rollback.
+     */
     public function handle(): void
     {
         if (! $this->checkedUser($this->userId)) {
-            $this->markFailed(EventType::COPY_DIRECTORY->value, $this->userId, 'User not found');
+            $this->markFailed(EventType::COPY_DIRECTORY->value, $this->userId, trans('dam::app.admin.errors.401'));
 
             return;
         }

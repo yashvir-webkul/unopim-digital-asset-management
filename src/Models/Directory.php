@@ -2,18 +2,23 @@
 
 namespace Webkul\DAM\Models;
 
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Table;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\Pivot;
 use Illuminate\Support\Facades\Storage;
 use Kalnoy\Nestedset\NodeTrait;
 use Webkul\DAM\Contracts\Directory as DirectoryContract;
 use Webkul\DAM\Database\Eloquent\Builder;
 use Webkul\DAM\Database\Factories\DirectoryFactory;
 
+#[Fillable(['name', 'parent_id'])]
+#[Table(name: 'dam_directories')]
 class Directory extends Model implements DirectoryContract
 {
     use HasFactory;
@@ -27,37 +32,59 @@ class Directory extends Model implements DirectoryContract
 
     const NON_DELETABLE_DRECTORIES = [1];
 
-    protected $table = 'dam_directories';
-
-    protected $fillable = ['name', 'parent_id'];
-
+    /**
+     * Get the assets assigned to this directory.
+     *
+     * @return BelongsToMany<Asset, $this, Pivot>
+     */
     public function assets(): BelongsToMany
     {
         return $this->belongsToMany(Asset::class, 'dam_asset_directory');
     }
 
+    /**
+     * Get the parent directory.
+     *
+     * @return BelongsTo<Directory, $this>
+     */
     public function parent(): BelongsTo
     {
         return $this->belongsTo(Directory::class, 'parent_id');
     }
 
+    /**
+     * Get the immediate subdirectories.
+     *
+     * @return HasMany<Directory, $this>
+     */
     public function children(): HasMany
     {
         return $this->hasMany(Directory::class, 'parent_id');
     }
 
+    /**
+     * Get the shares targeting this directory.
+     *
+     * @return HasMany<Share, $this>
+     */
     public function shares(): HasMany
     {
         return $this->hasMany(Share::class, 'target_id')
             ->where('share_type', Share::TYPE_DIRECTORY);
     }
 
-    public function isDeletable()
+    /**
+     * Check whether the directory can be deleted.
+     */
+    public function isDeletable(): bool
     {
         return ! in_array($this->id, self::NON_DELETABLE_DRECTORIES);
     }
 
-    public function isCopyable()
+    /**
+     * Check whether the directory can be copied.
+     */
+    public function isCopyable(): bool
     {
         return ! in_array($this->id, self::NON_DELETABLE_DRECTORIES);
     }
@@ -67,7 +94,7 @@ class Directory extends Model implements DirectoryContract
         return DirectoryFactory::new();
     }
 
-    public function newEloquentBuilder($query)
+    public function newEloquentBuilder(mixed $query): Builder
     {
         return new Builder($query);
     }
@@ -94,9 +121,13 @@ class Directory extends Model implements DirectoryContract
         return self::ASSETS_DISK_PRIVATE;
     }
 
+    /**
+     * Create the directory on local storage only.
+     *
+     * S3 prefixes are implicit. Writing a directory marker can overwrite a same-named object.
+     */
     public static function ensureLocalDirectory(string $path): void
     {
-        // S3 prefixes are implicit. A directory marker can overwrite a same-named object.
         if (self::getAssetDisk() === self::ASSETS_DISK_PRIVATE) {
             Storage::disk(self::ASSETS_DISK_PRIVATE)->makeDirectory($path);
         }
@@ -140,6 +171,9 @@ class Directory extends Model implements DirectoryContract
         return $this->privateSupport($path, $disk);
     }
 
+    /**
+     * Reserve unique filenames for a batch in the original input order.
+     */
     public function availableAssetNames(array $names): array
     {
         $pending = $names;

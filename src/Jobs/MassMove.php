@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Webkul\DAM\Jobs;
 
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -19,15 +20,21 @@ class MassMove implements ShouldQueue
 {
     use ActionRequestTrait, DirectoryTrait, Queueable;
 
-    public int $timeout = 3600;
-
     private const int ASSET_CHUNK_SIZE = 500;
 
+    public int $timeout = 3600;
+
+    /**
+     * Return the deadline for retrying the job.
+     */
     public function retryUntil(): \DateTime
     {
         return now()->addSeconds(3600);
     }
 
+    /**
+     * Queue the selected assets and directories for moving.
+     */
     public function __construct(
         protected array $assetIds,
         protected array $dirIds,
@@ -37,10 +44,13 @@ class MassMove implements ShouldQueue
         $this->queue = config('dam.queues.bulk');
     }
 
+    /**
+     * Move selected assets and directories and track completed transfers.
+     */
     public function handle(): void
     {
         if (! $this->checkedUser($this->userId)) {
-            $this->markFailed(EventType::MASS_MOVE->value, $this->userId, 'User not found');
+            $this->markFailed(EventType::MASS_MOVE->value, $this->userId, trans('dam::app.admin.errors.401'));
 
             return;
         }
@@ -63,7 +73,7 @@ class MassMove implements ShouldQueue
 
                 Asset::whereIn('id', $this->assetIds)
                     ->with(['directories:id,parent_id'])
-                    ->chunkById(self::ASSET_CHUNK_SIZE, function ($assets) use ($disk, $targetDirPath, $pivotTable, $targetDirectory, &$done, $total, &$failed): void {
+                    ->chunkById(self::ASSET_CHUNK_SIZE, function (Collection $assets) use ($disk, $targetDirPath, $pivotTable, $targetDirectory, &$done, $total, &$failed): void {
                         $updates = [];
 
                         $names = $targetDirectory->availableAssetNames($assets->pluck('file_name')->all());
@@ -101,7 +111,7 @@ class MassMove implements ShouldQueue
                         DB::transaction(function () use ($pivotTable, $successIds, $updates): void {
                             DB::table($pivotTable)->whereIn('asset_id', $successIds)->delete();
                             DB::table($pivotTable)->insert(
-                                array_map(fn ($id): array => ['asset_id' => $id, 'directory_id' => $this->targetId], $successIds)
+                                array_map(fn (int $id): array => ['asset_id' => $id, 'directory_id' => $this->targetId], $successIds)
                             );
 
                             $assetTable = DB::getTablePrefix().(new Asset)->getTable();
@@ -185,11 +195,13 @@ class MassMove implements ShouldQueue
             $this->completed(EventType::MASS_MOVE->value, $this->userId);
             $this->clearProgress(EventType::MASS_MOVE->value, $this->userId);
         } catch (\Throwable $e) {
-            $this->markFailed(EventType::MASS_MOVE->value, $this->userId, $e->getMessage());
-            $this->clearProgress(EventType::MASS_MOVE->value, $this->userId);
+            $this->failed($e);
         }
     }
 
+    /**
+     * Record the failure and clear the transfer progress.
+     */
     public function failed(\Throwable $e): void
     {
         $this->markFailed(EventType::MASS_MOVE->value, $this->userId, $e->getMessage());

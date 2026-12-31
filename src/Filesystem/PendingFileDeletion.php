@@ -10,13 +10,17 @@ use SplTempFileObject;
 
 final readonly class PendingFileDeletion
 {
-    private SplTempFileObject $paths;
+    /**
+     * Prepare a temporary stream for paths on the selected disk.
+     */
+    public function __construct(
+        private string $disk,
+        private SplTempFileObject $paths = new SplTempFileObject
+    ) {}
 
-    public function __construct(private string $disk)
-    {
-        $this->paths = new SplTempFileObject;
-    }
-
+    /**
+     * Queue a path for deletion.
+     */
     public function add(string $path): void
     {
         $line = json_encode($path, JSON_THROW_ON_ERROR)."\n";
@@ -26,6 +30,9 @@ final readonly class PendingFileDeletion
         }
     }
 
+    /**
+     * Delete the queued files and report individual failures.
+     */
     public function delete(): void
     {
         $storage = Storage::disk($this->disk);
